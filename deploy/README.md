@@ -31,13 +31,19 @@ Google Cloud console → APIs & Services → Credentials → OAuth client ID (We
 - Authorized redirect URI: `https://auth.rifapp.alexkilla.dev/realms/rifapp/broker/google/endpoint`
 - OAuth consent screen: publish it (or add testers), otherwise only test users can sign in.
 
-## 4. Install
+## 4. Mercado Pago (optional, for card and OXXO)
+
+Follow docs/payments.md. Set the webhook URL to `https://rifapp.alexkilla.dev/webhooks/mercadopago`
+(event **Pagos**) and put `MP_ACCESS_TOKEN` and `MP_WEBHOOK_SECRET` in `/opt/rifapp/.env`. Without
+them buyers can only pay by SPEI. After changing `.env`, run the install command again.
+
+## 5. Install
 
 As root on the server:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/alexkilla/rifapp/deploy-prod/deploy/bootstrap.sh | bash
-nano /opt/rifapp/.env      # fill GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET
+nano /opt/rifapp/.env      # fill GOOGLE_CLIENT_ID/SECRET (and MP_* if you have them)
 curl -fsSL https://raw.githubusercontent.com/alexkilla/rifapp/deploy-prod/deploy/bootstrap.sh | bash
 ```
 
@@ -49,6 +55,6 @@ and starts the stack. Run it again to update. The Keycloak admin password is
 
 - The realm is imported only on first start, so `APP_DOMAIN` and the login settings are baked in then.
   To change them later, use the admin console.
-- Data lives in Docker volumes `keycloak-db`, `web-data` (SQLite + uploaded pictures) and `caddy-data`.
+- Data lives in Docker volumes `keycloak-db`, `web-data` (SQLite + uploaded raffle pictures in /data/media) and `caddy-data`.
   Back up `web-data` and `keycloak-db`.
 - Logs: `cd /opt/rifapp && docker compose -f docker-compose.yml -f deploy/compose.prod.yml logs -f web`
