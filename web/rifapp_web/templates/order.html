@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Pedido {{ order.code }} · {{ raffle.title }}{% endblock %}
+{% block head %}
+  <style>
+    .summary p { margin: .3rem 0; }
+    .big { font-size: 1.35rem; }
+    .code { font-family: ui-monospace, Menlo, monospace; letter-spacing: .05em; }
+    .pay { margin-top: 1rem; }
+    .pay h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .45rem 0;
+           border-bottom: 1px solid var(--line); }
+    .row:last-of-type { border-bottom: 0; }
+    .row span { color: var(--muted); font-size: .85rem; }
+    .row strong { text-align: right; word-break: break-all; }
+    .copy { background: var(--green-soft); color: var(--green); border: 0; border-radius: .4rem; padding: .3rem .55rem;
+            font-size: .85rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .link-btn { background: none; border: 0; color: var(--muted); text-decoration: underline; font-size: .9rem;
+                cursor: pointer; padding: 0; }
+  </style>
+{% endblock %}
+{% block content %}
+  <p><a href="/r/{{ raffle.slug }}">‹ {{ raffle.title }}</a></p>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+  {% if order.status == 'paid' %}
+    <h1>¡Pago recibido! 🎉</h1>
+    <p class="notice">{{ 'Tu boleto' if numbers|length == 1 else 'Tus boletos' }} <strong>{{ numbers | join(", ") }}</strong>
+      ya {{ 'participa' if numbers|length == 1 else 'participan' }} en la rifa. ¡Suerte!</p>
+  {% elif order.status == 'paid_late' %}
+    <h1>Pago fuera de tiempo</h1>
+    <p class="error">Recibimos tu pago, pero el apartado ya había vencido y esos números se vendieron.
+      El organizador te va a devolver tu dinero.</p>
+  {% elif order.status in ('expired', 'cancelled') %}
+    <h1>{{ 'Apartado vencido' if order.status == 'expired' else 'Apartado cancelado' }}</h1>
+    <p>Los números {{ numbers | join(", ") }} se liberaron.</p>
+    <p><a class="btn block" href="/r/{{ raffle.slug }}">Elegir números otra vez</a></p>
+  {% else %}
+    <h1>Paga tus boletos</h1>
+    <p>Te los guardamos hasta el <strong>{{ order.expires_at | local_time }}</strong></p>
+  {% endif %}
+
+  <div class="card summary">
+    <p>{{ 'Boleto' if numbers|length == 1 else 'Boletos' }}: <strong>{{ numbers | join(", ") }}</strong></p>
+    <p class="big">Total: <strong>{{ order.amount_cents | mxn }} MXN</strong></p>
+    <p class="muted">Pedido <span class="code">{{ order.code }}</span>{% if is_owner and not is_buyer %} ·
+      {{ order.buyer_name or order.buyer_email or order.buyer_phone }}{% endif %}</p>
+  </div>
+
+  {% if order.status == 'pending' %}
+    {% if mercadopago_enabled %}
+      <section class="card pay">
+        <h2>Tarjeta u OXXO</h2>
+        {% if order.mp_status in ('pending', 'in_process') %}
+          <p class="notice">Ya iniciaste un pago con Mercado Pago. Si pagaste en OXXO, se confirma solo en
+            unas horas; no necesitas mandar comprobante.</p>
+        {% elif order.mp_status in ('rejected', 'cancelled') %}
+          <p class="error">El último intento de pago no pasó. Puedes intentar otra vez.</p>
+        {% endif %}
+        <form method="post" action="/o/{{ order.code }}/mercadopago">
+          <button class="btn block" type="submit">Pagar {{ order.amount_cents | mxn }} con Mercado Pago</button>
+        </form>
+        <p class="hint">Tarjeta de crédito o débito, o en efectivo en OXXO con una ficha de pago. Se confirma solo.</p>
+      </section>
+    {% endif %}
+
+    {% if raffle.spei_clabe %}
+      <section class="card pay">
+        <h2>Transferencia SPEI</h2>
+        <div class="row"><div><span>CLABE</span><br><strong class="code">{{ raffle.spei_clabe | clabe }}</strong></div>
+          <button class="copy" type="button" data-copy="{{ raffle.spei_clabe }}">Copiar</button></div>
+        {% if raffle.spei_bank %}<div class="row"><span>Banco</span><strong>{{ raffle.spei_bank }}</strong></div>{% endif %}
+        <div class="row"><span>Titular</span><strong>{{ raffle.spei_holder }}</strong></div>
+        <div class="row"><span>Monto</span><strong>{{ order.amount_cents | mxn }}</strong>
+          <button class="copy" type="button" data-copy="{{ '%.2f' | format(order.amount_cents / 100) }}">Copiar</button></div>
+        <div class="row"><span>Concepto</span><strong class="code">{{ order.code }}</strong>
+          <button class="copy" type="button" data-copy="{{ order.code }}">Copiar</button></div>
+        {% if receipt_url %}
+          <p style="margin-bottom:0"><a class="btn secondary block" href="{{ receipt_url }}">Enviar comprobante por WhatsApp</a></p>
+        {% endif %}
+        <p class="hint">Cuando el organizador confirme tu transferencia, aquí verás tu pago como recibido.</p>
+      </section>
+    {% endif %}
+
+    {% if not mercadopago_enabled and not raffle.spei_clabe %}
+      <p class="card">El organizador te dirá cómo pagar.
+        {% if receipt_url %}<a href="{{ receipt_url }}">Escríbele por WhatsApp</a>.{% endif %}</p>
+    {% endif %}
+
+    {% if is_owner %}
+      <form method="post" action="/o/{{ order.code }}/paid">
+        <button class="btn block" type="submit">Ya me pagó: marcar como pagado</button>
+      </form>
+    {% endif %}
+    <form method="post" action="/o/{{ order.code }}/cancel" style="margin-top:1rem;text-align:center">
+      <button class="link-btn" type="submit">{{ 'Cancelar este apartado' if is_owner and not is_buyer else 'Cambiar mis números (cancela este apartado)' }}</button>
+    </form>
+  {% endif %}
+
+  <script>
+    document.querySelectorAll("[data-copy]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (!navigator.clipboard) return;
+        navigator.clipboard.writeText(b.dataset.copy).then(function () {
+          b.textContent = "¡Copiado!"; setTimeout(function () { b.textContent = "Copiar"; }, 1500);
+        });
+      });
+    });
+  </script>
+{% endblock %}

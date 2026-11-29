@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+import logging
 import re
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from zoneinfo import ZoneInfo
 from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
@@ -15,15 +18,24 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from .auth import build_router, current_user, login_redirect
 from .config import Settings, load_settings
-from .db import MAX_TICKETS, Database
+from .db import MAX_TICKETS, Database, numbers_of, utcnow
 from .media import InvalidImage, preview_name, save_raffle_picture
+from .payments import (MercadoPago, PaymentError, clean_clabe, clean_whatsapp, payment_covers,
+                       valid_webhook_signature)
+
+log = logging.getLogger("rifapp")
+MEXICO_CITY = ZoneInfo("America/Mexico_City")
 
 TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None = None) -> FastAPI:
+    """mercadopago: a client to use instead of the real one (tests). By default one is made when
+    MP_ACCESS_TOKEN is set, and Mercado Pago isn't offered when it isn't."""
     settings = settings or load_settings()
     db = Database(settings.database_path)
+    if mercadopago is None and settings.mp_access_token:
+        mercadopago = MercadoPago(settings.mp_access_token)
     app = FastAPI(title="Rifapp")
     app.add_middleware(
         SessionMiddleware,
@@ -60,21 +72,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def new_raffle(request: Request):
         if not current_user(request):
             return login_redirect(request)
-        return render(request, "new_raffle.html", max_tickets=MAX_TICKETS, form={})
+        return render(request, "new_raffle.html", max_tickets=MAX_TICKETS, form={},
+                      mercadopago_enabled=mercadopago is not None)
 
     @app.post("/raffles")
     async def create_raffle(request: Request, title: str = Form(...), total_tickets: int = Form(...),
                             ticket_price: str = Form(...), description: str = Form(""),
-                            prize: str = Form(""), picture: UploadFile | None = File(None)):
+                            prize: str = Form(""), picture: UploadFile | None = File(None),
+                            spei_clabe: str = Form(""), spei_bank: str = Form(""), spei_holder: str = Form(""),
+                            organizer_whatsapp: str = Form("")):
         user = current_user(request)
         if not user:
             return login_redirect(request, "/raffles/new")
         form = {"title": title, "total_tickets": total_tickets, "ticket_price": ticket_price,
-                "description": description, "prize": prize}
+                "description": description, "prize": prize, "spei_clabe": spei_clabe, "spei_bank": spei_bank,
+                "spei_holder": spei_holder, "organizer_whatsapp": organizer_whatsapp}
 
         def form_error(message: str):
             return render(request, "new_raffle.html", max_tickets=MAX_TICKETS, form=form, error=message,
-                          status_code=400)
+                          mercadopago_enabled=mercadopago is not None, status_code=400)
 
         if not title.strip():
             return form_error("Ponle un nombre a la rifa.")
@@ -83,6 +99,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         price_cents = parse_mxn(ticket_price)
         if price_cents is None:
             return form_error("Escribe el precio del boleto en pesos, por ejemplo 50.")
+        payment_info, problem = clean_payment_info(spei_clabe, spei_bank, spei_holder, organizer_whatsapp)
+        if problem:
+            return form_error(problem)
         image = None
         if picture is not None and picture.filename:
             try:
@@ -90,34 +109,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except InvalidImage as e:
                 return form_error(str(e))
         slug = db.create_raffle(user["id"], title.strip(), description.strip(), prize.strip(),
-                                price_cents, total_tickets, image)
+                                price_cents, total_tickets, image, **payment_info)
         return RedirectResponse(f"/r/{slug}", status_code=303)
 
     def ticket_grid(raffle, user, selected: set[int] = frozenset()):
-        """One entry per ticket number: (number, "available" | "sold" | "mine", selected)."""
-        owners = db.ticket_owners(raffle["id"])
+        """One entry per number: (number, "available" | "reserved" | "sold" | "mine", selected)."""
+        states = db.ticket_states(raffle["id"])
         grid = []
         for n in range(1, raffle["total_tickets"] + 1):
-            owner = owners.get(n)
-            state = "available" if owner is None else "mine" if user and owner == user["id"] else "sold"
+            if n not in states:
+                state = "available"
+            else:
+                owner, paid = states[n]
+                state = "mine" if user and owner == user["id"] else "sold" if paid else "reserved"
             grid.append((n, state, state == "available" and n in selected))
         return grid
 
     @app.get("/r/{slug}", response_class=HTMLResponse)
-    def raffle_page(request: Request, slug: str, n: list[int] = Query(default=[]),
-                    apartados: list[int] = Query(default=[])):
+    def raffle_page(request: Request, slug: str, n: list[int] = Query(default=[])):
         """The page a WhatsApp link points to. Public, so the link preview and page work signed out."""
         raffle = raffle_or_404(slug)
         user = current_user(request)
         share_url = f"{settings.app_url}/r/{slug}"
         available = raffle["total_tickets"] - raffle["sold"]
         share_text = f"🎟️ {raffle['title']}\nBoleto: {mxn(raffle['ticket_price_cents'])} MXN. Elige tu número aquí 👉 {share_url}"
-        grid = ticket_grid(raffle, user, set(n))
         return render(
             request, "raffle.html", raffle=raffle, share_url=share_url, available=available,
-            whatsapp_url="https://wa.me/?text=" + quote(share_text), grid=grid,
-            my_tickets=[num for num, state, _ in grid if state == "mine"],
-            just_bought=sorted(apartados),
+            whatsapp_url="https://wa.me/?text=" + quote(share_text), grid=ticket_grid(raffle, user, set(n)),
+            my_orders=db.orders_of_user(raffle["id"], user["id"]) if user else [],
             is_owner=bool(user and user["id"] == raffle["owner_id"]),
             og_description=preview_description(raffle, available),
             og_image=f"{settings.app_url}/media/{preview_name(raffle['image'])}" if raffle["image"] else None,
@@ -127,12 +146,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return sorted({x for x in numbers if 1 <= x <= raffle["total_tickets"]})
 
     def checkout(request: Request, raffle, numbers: list[int], error: str | None = None, status_code=200):
-        owners = db.ticket_owners(raffle["id"])
-        free = [x for x in numbers if x not in owners]
+        taken = db.taken_numbers(raffle["id"])
+        free = [x for x in numbers if x not in taken]
         return render(request, "buy.html", raffle=raffle, numbers=free,
-                      taken=[x for x in numbers if x in owners],
                       total_cents=len(free) * raffle["ticket_price_cents"], error=error,
-                      status_code=status_code)
+                      hold_hours=settings.reservation_hours, status_code=status_code)
 
     @app.get("/r/{slug}/buy", response_class=HTMLResponse)
     def buy_page(request: Request, slug: str, n: list[int] = Query(default=[])):
@@ -156,13 +174,182 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail="This raffle has already been drawn")
         if not numbers or len(numbers) != len(set(n)):
             raise HTTPException(status_code=400, detail="No such ticket number")
-        taken = db.buy_tickets(raffle["id"], numbers, user["id"])
+        code, taken = db.reserve(raffle["id"], numbers, user["id"], len(numbers) * raffle["ticket_price_cents"],
+                                 timedelta(hours=settings.reservation_hours))
         if taken:
             listed = ", ".join(str(x) for x in taken)
             message = (f"Alguien acaba de apartar el {listed}. " if len(taken) == 1
                        else f"Alguien acaba de apartar los números {listed}. ")
             return checkout(request, raffle, numbers, error=message + "Revisa tu selección.", status_code=409)
-        return RedirectResponse(f"/r/{slug}?" + urlencode([("apartados", x) for x in numbers]), status_code=303)
+        return RedirectResponse(f"/o/{code}", status_code=303)
+
+    # Orders and payment
+
+    def order_for(request: Request, code: str):
+        """The order and its raffle, if the signed-in user is its buyer or the raffle's organizer."""
+        user = current_user(request)
+        order = db.get_order(code)
+        if order is None:
+            raise HTTPException(status_code=404, detail="Order not found")
+        raffle = db.get_raffle_by_id(order["raffle_id"])
+        if user["id"] not in (order["user_id"], raffle["owner_id"]):
+            raise HTTPException(status_code=404, detail="Order not found")
+        return order, raffle
+
+    def process_mp_payment(payment_id: str):
+        """Looks the payment up at Mercado Pago and applies it to its order."""
+        payment = mercadopago.get_payment(payment_id)
+        order = db.get_order(str(payment.get("external_reference") or ""))
+        if order is None:
+            return None
+        if payment.get("status") == "approved" and payment_covers(payment, order["code"], order["amount_cents"]):
+            db.mark_paid(order["id"], "mercadopago", str(payment_id))
+        elif order["status"] == "pending":
+            db.set_mp_status(order["id"], str(payment_id), str(payment.get("status")))
+        return order
+
+    @app.get("/o/{code}", response_class=HTMLResponse)
+    def order_page(request: Request, code: str, payment_id: str | None = None,
+                   collection_id: str | None = None, error: str | None = None):
+        if not current_user(request):
+            return login_redirect(request, f"/o/{code}")
+        order, raffle = order_for(request, code)
+        # Back from Mercado Pago: check the payment now instead of waiting for the webhook.
+        payment_id = payment_id or collection_id
+        if mercadopago and payment_id and payment_id.isdigit() and order["status"] == "pending":
+            try:
+                process_mp_payment(payment_id)
+                order, raffle = order_for(request, code)
+            except PaymentError:
+                log.exception("Could not check Mercado Pago payment %s", payment_id)
+        return render_order(request, order, raffle, error=error)
+
+    def render_order(request: Request, order, raffle, error: str | None = None, status_code: int = 200):
+        user = current_user(request)
+        receipt_text = (f"Hola, te mando mi comprobante de la rifa {raffle['title']}. "
+                        f"Pedido {order['code']}, boletos {order['numbers'].replace(',', ', ')}, "
+                        f"total {mxn(order['amount_cents'])} MXN.")
+        return render(
+            request, "order.html", order=order, raffle=raffle, numbers=numbers_of(order), error=error,
+            is_buyer=user["id"] == order["user_id"], is_owner=user["id"] == raffle["owner_id"],
+            mercadopago_enabled=mercadopago is not None,
+            receipt_url=(f"https://wa.me/{raffle['organizer_whatsapp']}?text={quote(receipt_text)}"
+                         if raffle["organizer_whatsapp"] else None),
+            status_code=status_code,
+        )
+
+    @app.post("/o/{code}/mercadopago")
+    def pay_with_mercadopago(request: Request, code: str):
+        user = current_user(request)
+        if not user:
+            return login_redirect(request, f"/o/{code}")
+        order, raffle = order_for(request, code)
+        if mercadopago is None or order["status"] != "pending":
+            return RedirectResponse(f"/o/{code}", status_code=303)
+        expires_at = datetime.fromisoformat(order["expires_at"])
+        # Leave time for Mercado Pago to report a late OXXO payment before the hold runs out.
+        slip_deadline = max(expires_at - timedelta(hours=2), utcnow() + timedelta(hours=1))
+        app_url = settings.app_url
+        try:
+            url = mercadopago.create_checkout(
+                code=order["code"],
+                title=f"{raffle['title']} · boletos {order['numbers'].replace(',', ', ')}",
+                amount_cents=order["amount_cents"],
+                return_url=f"{app_url}/o/{order['code']}",
+                # Mercado Pago only calls public https URLs.
+                notification_url=f"{app_url}/webhooks/mercadopago" if app_url.startswith("https://") else None,
+                expires_at=slip_deadline.astimezone(MEXICO_CITY),
+                payer_email=user.get("email"),
+            )
+        except PaymentError:
+            log.exception("Mercado Pago checkout failed for order %s", code)
+            return render_order(request, order, raffle, status_code=502,
+                                error="No pudimos conectar con Mercado Pago. Intenta de nuevo en un momento.")
+        return RedirectResponse(url, status_code=303)
+
+    @app.post("/webhooks/mercadopago")
+    async def mercadopago_webhook(request: Request):
+        if mercadopago is None:
+            raise HTTPException(status_code=404)
+        params = request.query_params
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        kind = params.get("type") or params.get("topic") or body.get("type") or body.get("topic")
+        data_id = (params.get("data.id") or (body.get("data") or {}).get("id")
+                   or (params.get("id") if params.get("topic") == "payment" else None))
+        if settings.mp_webhook_secret and not valid_webhook_signature(
+                settings.mp_webhook_secret, request.headers.get("x-signature"),
+                request.headers.get("x-request-id"), params.get("data.id")):
+            raise HTTPException(status_code=401, detail="Bad signature")
+        if kind == "payment" and data_id and str(data_id).isdigit():
+            try:
+                process_mp_payment(str(data_id))
+            except PaymentError:
+                # A non-2xx answer makes Mercado Pago retry later.
+                log.exception("Could not check Mercado Pago payment %s", data_id)
+                raise HTTPException(status_code=502)
+        return {"ok": True}
+
+    @app.post("/o/{code}/paid")
+    def mark_order_paid(request: Request, code: str):
+        """The organizer confirms a SPEI transfer (or cash)."""
+        if not current_user(request):
+            return login_redirect(request, f"/o/{code}")
+        order, raffle = order_for(request, code)
+        if current_user(request)["id"] != raffle["owner_id"]:
+            raise HTTPException(status_code=403, detail="Only the organizer can confirm payments")
+        db.mark_paid(order["id"], "spei")
+        return RedirectResponse(f"/r/{raffle['slug']}/admin", status_code=303)
+
+    @app.post("/o/{code}/cancel")
+    def cancel_order(request: Request, code: str):
+        """Releases an unpaid order's numbers. The buyer or the organizer can do it."""
+        if not current_user(request):
+            return login_redirect(request, f"/o/{code}")
+        order, raffle = order_for(request, code)
+        db.cancel_order(order["id"])
+        if current_user(request)["id"] == raffle["owner_id"] and current_user(request)["id"] != order["user_id"]:
+            return RedirectResponse(f"/r/{raffle['slug']}/admin", status_code=303)
+        return RedirectResponse(f"/r/{raffle['slug']}?" + urlencode([("n", x) for x in numbers_of(order)]),
+                                status_code=303)
+
+    # Organizer
+
+    def owned_raffle(request: Request, slug: str):
+        raffle = raffle_or_404(slug)
+        if current_user(request)["id"] != raffle["owner_id"]:
+            raise HTTPException(status_code=403, detail="Only the organizer can see this page")
+        return raffle
+
+    def render_admin(request: Request, raffle, error: str | None = None, saved: bool = False, form=None,
+                     status_code: int = 200):
+        orders = db.orders_of_raffle(raffle["id"])
+        return render(request, "admin.html", raffle=raffle, orders=orders, error=error, saved=saved,
+                      form=form or raffle, mercadopago_enabled=mercadopago is not None,
+                      paid_total=sum(o["amount_cents"] for o in orders if o["status"] == "paid"),
+                      status_code=status_code)
+
+    @app.get("/r/{slug}/admin", response_class=HTMLResponse)
+    def admin(request: Request, slug: str, saved: bool = False):
+        if not current_user(request):
+            return login_redirect(request)
+        return render_admin(request, owned_raffle(request, slug), saved=saved)
+
+    @app.post("/r/{slug}/admin/payment-info")
+    def save_payment_info(request: Request, slug: str, spei_clabe: str = Form(""), spei_bank: str = Form(""),
+                          spei_holder: str = Form(""), organizer_whatsapp: str = Form("")):
+        if not current_user(request):
+            return login_redirect(request, f"/r/{slug}/admin")
+        raffle = owned_raffle(request, slug)
+        form = {"spei_clabe": spei_clabe, "spei_bank": spei_bank, "spei_holder": spei_holder,
+                "organizer_whatsapp": organizer_whatsapp}
+        info, problem = clean_payment_info(**form)
+        if problem:
+            return render_admin(request, raffle, error=problem, form=form, status_code=400)
+        db.update_payment_info(raffle["id"], **info)
+        return RedirectResponse(f"/r/{slug}/admin?saved=1", status_code=303)
 
     @app.post("/r/{slug}/draw")
     def draw(request: Request, slug: str):
@@ -223,6 +410,40 @@ def preview_description(raffle, available: int) -> str:
     return text
 
 
+def clean_payment_info(spei_clabe: str, spei_bank: str, spei_holder: str,
+                       organizer_whatsapp: str) -> tuple[dict, str | None]:
+    """Validated organizer payment details, or an error message for the form."""
+    clabe = clean_clabe(spei_clabe)
+    if clabe is None:
+        return {}, "La CLABE debe tener 18 dígitos. Revisa que esté bien copiada."
+    whatsapp = clean_whatsapp(organizer_whatsapp)
+    if whatsapp is None:
+        return {}, "Escribe el WhatsApp a 10 dígitos, por ejemplo 55 1234 5678."
+    if clabe and not spei_holder.strip():
+        return {}, "Escribe el nombre del titular de la cuenta para la transferencia."
+    return {"spei_clabe": clabe, "spei_bank": spei_bank.strip()[:60], "spei_holder": spei_holder.strip()[:120],
+            "organizer_whatsapp": whatsapp}, None
+
+
+SPANISH_DAYS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+SPANISH_MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
+                  "octubre", "noviembre", "diciembre"]
+
+
+def local_time(value: str) -> str:
+    """UTC ISO time -> "sábado 30 de noviembre, 8:15 p.m." in Mexico City time."""
+    moment = datetime.fromisoformat(value).astimezone(MEXICO_CITY)
+    hour = moment.hour % 12 or 12
+    suffix = "a.m." if moment.hour < 12 else "p.m."
+    return (f"{SPANISH_DAYS[moment.weekday()]} {moment.day} de {SPANISH_MONTHS[moment.month - 1]}, "
+            f"{hour}:{moment.minute:02d} {suffix}")
+
+
+def group_clabe(clabe: str) -> str:
+    """"012180015555555555" -> "012 180 01555555555 5", the way banks print it."""
+    return f"{clabe[:3]} {clabe[3:6]} {clabe[6:17]} {clabe[17:]}" if len(clabe) == 18 else clabe
+
+
 def public_name(user) -> str:
     """How a winner is shown on the public results page, without leaking contact details.
 
@@ -245,3 +466,5 @@ def public_name(user) -> str:
 
 TEMPLATES.env.filters["public_name"] = public_name
 TEMPLATES.env.filters["mxn"] = mxn
+TEMPLATES.env.filters["local_time"] = local_time
+TEMPLATES.env.filters["clabe"] = group_clabe

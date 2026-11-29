@@ -17,6 +17,10 @@ class Settings:
     client_secret: str
     database_path: str
     media_dir: str = "media"  # uploaded raffle pictures
+    # Mercado Pago (card and OXXO). Empty access token: the option isn't offered.
+    mp_access_token: str = ""
+    mp_webhook_secret: str = ""  # Your integrations > Webhooks; empty skips the signature check
+    reservation_hours: int = 48  # how long picked numbers are held while the buyer pays
 
     @property
     def issuer(self) -> str:
@@ -45,4 +49,7 @@ def load_settings() -> Settings:
         client_secret=os.environ.get("OIDC_CLIENT_SECRET", "dev-only-change-me"),
         database_path=os.environ.get("DATABASE_PATH", "rifapp.db"),
         media_dir=os.environ.get("MEDIA_DIR", "media"),
+        mp_access_token=os.environ.get("MP_ACCESS_TOKEN", ""),
+        mp_webhook_secret=os.environ.get("MP_WEBHOOK_SECRET", ""),
+        reservation_hours=int(os.environ.get("RESERVATION_HOURS", "48")),
     )
