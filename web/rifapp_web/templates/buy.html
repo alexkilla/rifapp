@@ -12,10 +12,10 @@
     </div>
     <form method="post" action="/r/{{ raffle.slug }}/buy">
       {% for x in numbers %}<input type="hidden" name="n" value="{{ x }}">{% endfor %}
-      <button class="btn block" type="submit">Apartar {{ 'mi boleto' if numbers|length == 1 else 'mis boletos' }}</button>
+      <button class="btn block" type="submit">Apartar y pagar</button>
     </form>
-    <p class="hint">El pago en línea todavía no está disponible: tus boletos quedan apartados a tu nombre
-      y el organizador te dirá cómo pagar.</p>
+    <p class="hint">Te los guardamos {{ hold_hours }} horas para que pagues con tarjeta, en OXXO o por
+      transferencia SPEI. Si no se paga a tiempo, los números se vuelven a poner a la venta.</p>
   {% else %}
     <p>Esos números ya no están disponibles.</p>
   {% endif %}

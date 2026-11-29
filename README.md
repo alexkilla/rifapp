@@ -13,6 +13,7 @@ docker compose up --build
 ```
 
 How login works, and how to configure it: [docs/auth.md](docs/auth.md).
+How buyers pay (Mercado Pago, OXXO, SPEI), and how to set it up: [docs/payments.md](docs/payments.md).
 
 ## Tests
 

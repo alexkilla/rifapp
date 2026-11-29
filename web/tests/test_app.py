@@ -74,7 +74,7 @@ def test_buying_requires_login_and_keeps_the_picked_numbers(client, settings):
     assert client.get(f"/r/{slug}/buy").headers["location"] == f"/r/{slug}"
 
 
-def test_create_pick_buy_draw_results(client, settings):
+def test_create_pick_reserve_pay_draw_results(client, settings):
     from rifapp_web.db import Database
     db = Database(settings.database_path)
     owner = signed_in(client, "owner", "Ana María")
@@ -87,7 +87,10 @@ def test_create_pick_buy_draw_results(client, settings):
 
     r = client.post(f"/r/{slug}/buy", data={"n": ["3", "7"]})
     assert r.status_code == 303
-    assert "apartados=3" in r.headers["location"]
+    code = r.headers["location"].rsplit("/", 1)[1]
+    order_page = client.get(f"/o/{code}")
+    assert "Paga tus boletos" in order_page.text and "$100 MXN" in order_page.text
+
     again = client.post(f"/r/{slug}/buy", data={"n": ["3", "4"]})
     assert again.status_code == 409
     assert "Alguien acaba de apartar el 3" in again.text
@@ -95,15 +98,24 @@ def test_create_pick_buy_draw_results(client, settings):
     assert client.post(f"/r/{slug}/buy", data={"n": "99"}).status_code == 400
 
     page = client.get(f"/r/{slug}")
-    assert "Tus boletos: <strong>3, 7</strong>" in page.text
+    assert "<strong>3, 7</strong>" in page.text and "Falta pagar" in page.text
     assert 'class="t mine"' in page.text
     assert 'value="3"' not in page.text and 'value="4"' in page.text
 
     buyer = signed_in(client, "buyer", "Luis")
     db.upsert_user(buyer["id"], buyer["name"])
     page = client.get(f"/r/{slug}")
-    assert page.text.count('class="t sold"') == 2
+    assert page.text.count('class="t reserved"') == 2  # held, not paid yet
+    assert client.get(f"/o/{code}").status_code == 404  # someone else's order
     assert client.post(f"/r/{slug}/draw").status_code == 403
+
+    signed_in(client, "owner", "Ana María")
+    # Nothing paid yet: no winner can come out of held numbers.
+    client.post(f"/r/{slug}/draw")
+    assert db.get_raffle(slug)["winning_ticket"] is None
+    assert client.post(f"/o/{code}/paid").status_code == 303
+    signed_in(client, "buyer", "Luis")
+    assert client.get(f"/r/{slug}").text.count('class="t sold"') == 2
 
     signed_in(client, "owner", "Ana María")
     assert client.post(f"/r/{slug}/draw").status_code == 303
