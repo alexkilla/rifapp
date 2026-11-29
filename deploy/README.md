@@ -42,9 +42,9 @@ them buyers can only pay by SPEI. After changing `.env`, run the install command
 As root on the server:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/alexkilla/rifapp/deploy-prod/deploy/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/alexkilla/rifapp/main/deploy/bootstrap.sh | bash
 nano /opt/rifapp/.env      # fill GOOGLE_CLIENT_ID/SECRET (and MP_* if you have them)
-curl -fsSL https://raw.githubusercontent.com/alexkilla/rifapp/deploy-prod/deploy/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/alexkilla/rifapp/main/deploy/bootstrap.sh | bash
 ```
 
 The script installs Docker, clones the repo to `/opt/rifapp`, generates the other secrets in `.env`,
