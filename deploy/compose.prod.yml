@@ -1,0 +1,56 @@
+# Production overrides for a single server behind Caddy (automatic HTTPS from Let's Encrypt).
+#   cd ~/rifapp && docker compose -f docker-compose.yml -f deploy/compose.prod.yml up -d --build
+# Settings come from ~/rifapp/.env (see deploy/env.prod.example). Only Caddy is exposed (80/443).
+
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    restart: unless-stopped
+
+  keycloak:
+    command: ["start", "--optimized", "--import-realm"]
+    environment:
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
+      KC_HOSTNAME: https://${AUTH_DOMAIN:?set AUTH_DOMAIN in .env}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "true"          # TLS ends at Caddy
+      KC_PROXY_HEADERS: xforwarded
+      RIFAPP_URL: https://${APP_DOMAIN:?set APP_DOMAIN in .env}
+      RIFAPP_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?set OIDC_CLIENT_SECRET in .env}
+      PHONE_OTP_SENDER: ${PHONE_OTP_SENDER:-log}
+    ports: !reset []
+    restart: unless-stopped
+
+  web:
+    environment:
+      APP_URL: https://${APP_DOMAIN}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+      KEYCLOAK_URL: https://${AUTH_DOMAIN}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
+      FORWARDED_ALLOW_IPS: "*"          # trust X-Forwarded-* from Caddy (only Caddy can reach this port)
+    ports: !reset []
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+      AUTH_DOMAIN: ${AUTH_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - web
+      - keycloak
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:
