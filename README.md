@@ -1,8 +1,30 @@
 # rifapp
 
-Minimal Claude API starter (Python, `claude-opus-5-5`).
+Raffle app: create raffles, share them on WhatsApp, buy tickets, see the winner.
 
-Requires Python 3.10+.
+- `web/`: the web app (FastAPI). Raffle pages, ticket buying, results.
+- `keycloak/`: Keycloak setup for login (Google, plus a phone-number login that is built but off).
+- `docker-compose.yml`: runs Keycloak, its database and the web app locally.
+- `main.py`: minimal Claude API starter (see below).
+
+```bash
+cp .env.example .env   # add Google OAuth client ID/secret, see docs/auth.md
+docker compose up --build
+# App: http://localhost:8000   Keycloak: http://localhost:8080 (admin/admin)
+```
+
+How login works, and how to configure it: [docs/auth.md](docs/auth.md).
+
+## Tests
+
+```bash
+cd web && pip install -r requirements-dev.txt && pytest
+cd keycloak/phone-otp-authenticator && mvn package   # authenticator + unit tests
+```
+
+## Claude API starter
+
+`main.py` is a minimal Claude API starter (Python, `claude-opus-5-5`). Requires Python 3.10+.
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Rifapp{% endblock %}</title>
+  {% block meta %}{% endblock %}
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 34rem; margin: 0 auto; padding: 1rem; color: #1b1b1b; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
+    a { color: #0b6e4f; }
+    .btn { display: inline-block; background: #0b6e4f; color: #fff; padding: .7rem 1.1rem; border-radius: .5rem;
+           text-decoration: none; border: 0; font-size: 1rem; cursor: pointer; }
+    .btn.secondary { background: #e8f3ee; color: #0b6e4f; }
+    .card { border: 1px solid #ddd; border-radius: .75rem; padding: 1rem; margin-bottom: 1rem; }
+    label { display: block; margin: .8rem 0 .3rem; font-weight: 600; }
+    input, textarea, select { width: 100%; padding: .6rem; font-size: 1rem; box-sizing: border-box; }
+    .muted { color: #666; }
+    .error { color: #b00020; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="/"><strong>Rifapp</strong></a>
+    <nav>
+      {% if user %}
+        <span class="muted">{{ user.name or user.phone_number }}</span> · <a href="/logout">Salir</a>
+      {% else %}
+        <a href="/login?next={{ request.url.path | urlencode }}">Ingresar</a>
+      {% endif %}
+    </nav>
+  </header>
+  {% block content %}{% endblock %}
+</body>
+</html>
