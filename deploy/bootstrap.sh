@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # One-shot setup for a fresh Ubuntu 24.04 server. Run as root:
-#   curl -fsSL https://raw.githubusercontent.com/alexkilla/rifapp/deploy-prod/deploy/bootstrap.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/alexkilla/rifapp/main/deploy/bootstrap.sh | bash
 # Re-running is safe: it pulls the latest code and restarts. Existing secrets in .env are kept.
 set -euo pipefail
-BRANCH="${RIFAPP_BRANCH:-deploy-prod}"
+BRANCH="${RIFAPP_BRANCH:-main}"
 DIR=/opt/rifapp
 
 if ! command -v docker >/dev/null; then
