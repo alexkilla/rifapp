@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS raffles (
     title TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     prize TEXT NOT NULL DEFAULT '',
-    ticket_price TEXT NOT NULL DEFAULT '',
+    ticket_price_cents INTEGER NOT NULL DEFAULT 0,  -- MXN centavos
+    image TEXT,                     -- file name in the media folder
     total_tickets INTEGER NOT NULL,
     winning_ticket INTEGER,
     drawn_at TEXT,
@@ -37,12 +38,27 @@ CREATE TABLE IF NOT EXISTS tickets (
 );
 """
 
+# Columns added after the first version of the schema, for databases created before them.
+ADDED_COLUMNS = {
+    "raffles": {
+        "ticket_price_cents": "INTEGER NOT NULL DEFAULT 0",
+        "image": "TEXT",
+    },
+}
+
+MAX_TICKETS = 100
+
 
 class Database:
     def __init__(self, path: str) -> None:
         self.path = path
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            for table, columns in ADDED_COLUMNS.items():
+                existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+                for name, decl in columns.items():
+                    if name not in existing:
+                        conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -66,13 +82,13 @@ class Database:
             )
 
     def create_raffle(self, owner_id: str, title: str, description: str, prize: str,
-                      ticket_price: str, total_tickets: int) -> str:
+                      ticket_price_cents: int, total_tickets: int, image: str | None = None) -> str:
         slug = secrets.token_urlsafe(6)
         with self.connect() as conn:
             conn.execute(
-                "INSERT INTO raffles (slug, owner_id, title, description, prize, ticket_price, total_tickets) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (slug, owner_id, title, description, prize, ticket_price, total_tickets),
+                "INSERT INTO raffles (slug, owner_id, title, description, prize, ticket_price_cents, "
+                "total_tickets, image) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (slug, owner_id, title, description, prize, ticket_price_cents, total_tickets, image),
             )
         return slug
 
@@ -105,17 +121,31 @@ class Database:
             rows = conn.execute("SELECT number FROM tickets WHERE raffle_id = ?", (raffle_id,)).fetchall()
         return {r["number"] for r in rows}
 
-    def buy_ticket(self, raffle_id: int, number: int, user_id: str) -> bool:
-        """Returns False when the number is already taken."""
+    def ticket_owners(self, raffle_id: int) -> dict[int, str]:
+        """Sold numbers, each with the id of the user who has it."""
         with self.connect() as conn:
-            try:
-                conn.execute(
-                    "INSERT INTO tickets (raffle_id, number, user_id) VALUES (?, ?, ?)",
-                    (raffle_id, number, user_id),
-                )
-            except sqlite3.IntegrityError:
-                return False
-        return True
+            rows = conn.execute("SELECT number, user_id FROM tickets WHERE raffle_id = ?", (raffle_id,)).fetchall()
+        return {r["number"]: r["user_id"] for r in rows}
+
+    def buy_tickets(self, raffle_id: int, numbers: list[int], user_id: str) -> list[int]:
+        """Takes all the numbers or none of them. Returns the numbers someone else already has."""
+        conn = sqlite3.connect(self.path, isolation_level=None)
+        try:
+            # BEGIN IMMEDIATE takes the write lock first, so two buyers can't interleave.
+            conn.execute("BEGIN IMMEDIATE")
+            placeholders = ",".join("?" * len(numbers))
+            taken = sorted(r[0] for r in conn.execute(
+                f"SELECT number FROM tickets WHERE raffle_id = ? AND number IN ({placeholders})",
+                (raffle_id, *numbers)))
+            if taken:
+                conn.execute("ROLLBACK")
+                return taken
+            conn.executemany("INSERT INTO tickets (raffle_id, number, user_id) VALUES (?, ?, ?)",
+                             [(raffle_id, n, user_id) for n in numbers])
+            conn.execute("COMMIT")
+            return []
+        finally:
+            conn.close()
 
     def draw(self, raffle_id: int) -> int | None:
         """Picks a winner among sold tickets. Returns the winning number, or None if none sold."""

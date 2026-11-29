@@ -5,7 +5,7 @@
     <p>Esta rifa todavía no se ha sorteado.</p>
   {% else %}
     <div class="card">
-      <p>Boleta ganadora: <strong>{{ raffle.winning_ticket }}</strong></p>
+      <p>Boleto ganador: <strong>{{ raffle.winning_ticket }}</strong></p>
       <p>Ganador: {{ winner | public_name }}</p>
     </div>
   {% endif %}

@@ -1,18 +1,23 @@
 {% extends "base.html" %}
+{% block title %}Comprar boletos · {{ raffle.title }}{% endblock %}
 {% block content %}
   <h1>{{ raffle.title }}</h1>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
-  {% if available %}
+  {% if numbers %}
+    <div class="card">
+      <p style="margin-top:0">{{ 'Tu boleto' if numbers|length == 1 else 'Tus boletos' }}:
+        <strong>{{ numbers | join(", ") }}</strong></p>
+      <p>{{ numbers|length }} × {{ raffle.ticket_price_cents | mxn }} MXN</p>
+      <p style="font-size:1.3rem;margin-bottom:0">Total: <strong>{{ total_cents | mxn }} MXN</strong></p>
+    </div>
     <form method="post" action="/r/{{ raffle.slug }}/buy">
-      <label for="number">Elige tu número</label>
-      <select id="number" name="number">
-        {% for n in available %}<option value="{{ n }}">{{ n }}</option>{% endfor %}
-      </select>
-      <p><button class="btn" type="submit">Comprar</button></p>
+      {% for x in numbers %}<input type="hidden" name="n" value="{{ x }}">{% endfor %}
+      <button class="btn block" type="submit">Apartar {{ 'mi boleto' if numbers|length == 1 else 'mis boletos' }}</button>
     </form>
-    <p class="muted">El pago todavía no está integrado: la boleta queda apartada a tu nombre.</p>
+    <p class="hint">El pago en línea todavía no está disponible: tus boletos quedan apartados a tu nombre
+      y el organizador te dirá cómo pagar.</p>
   {% else %}
-    <p>Se vendieron todas las boletas.</p>
+    <p>Esos números ya no están disponibles.</p>
   {% endif %}
-  <p><a href="/r/{{ raffle.slug }}">Volver a la rifa</a></p>
+  <p><a href="/r/{{ raffle.slug }}{% if numbers %}?{% for x in numbers %}n={{ x }}{% if not loop.last %}&amp;{% endif %}{% endfor %}{% endif %}">Cambiar mis números</a></p>
 {% endblock %}
