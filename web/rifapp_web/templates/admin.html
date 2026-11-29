@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Pagos · {{ raffle.title }}{% endblock %}
+{% block head %}
+  <style>
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-bottom: 1rem; }
+    .stats div { background: var(--green-soft); border-radius: .6rem; padding: .55rem .7rem; }
+    .stats span { display: block; font-size: .78rem; color: var(--muted); }
+    .stats strong { font-size: 1.1rem; }
+    .order { display: block; }
+    .order header { display: flex; justify-content: space-between; margin: 0 0 .3rem; font-size: 1rem; }
+    .order p { margin: .2rem 0; }
+    .order .actions { display: flex; gap: .5rem; margin-top: .6rem; }
+    .order .actions form { flex: 1; }
+    .order .actions .btn { width: 100%; padding: .6rem; font-size: .95rem; }
+    .pill { font-size: .8rem; font-weight: 600; padding: .1rem .5rem; border-radius: 1rem; white-space: nowrap; }
+    .pill.paid { background: var(--green-soft); color: var(--green); }
+    .pill.pending { background: #fff6d6; color: #7a5a00; }
+    .pill.paid_late { background: #fdecee; color: #b00020; }
+    .pill.expired, .pill.cancelled { background: var(--sold); color: var(--muted); }
+    .code { font-family: ui-monospace, Menlo, monospace; }
+    details summary { cursor: pointer; font-weight: 600; margin: 1.25rem 0 .5rem; }
+  </style>
+{% endblock %}
+{% block content %}
+  <p><a href="/r/{{ raffle.slug }}">‹ {{ raffle.title }}</a></p>
+  <h1>Pagos y pedidos</h1>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  {% if saved %}<p class="notice">Datos de pago guardados.</p>{% endif %}
+
+  <div class="stats">
+    <div><span>Pagados</span><strong>{{ raffle.paid }}</strong></div>
+    <div><span>Apartados</span><strong>{{ raffle.sold - raffle.paid }}</strong></div>
+    <div><span>Cobrado</span><strong>{{ paid_total | mxn }}</strong></div>
+  </div>
+
+  {% set labels = {'pending': 'Falta pagar', 'paid': 'Pagado', 'paid_late': 'Reembolsar', 'expired': 'Vencido', 'cancelled': 'Cancelado'} %}
+  {% for o in orders %}
+    <article class="card order">
+      <header><strong>{{ o.buyer_name or o.buyer_email or o.buyer_phone }}</strong>
+        <span class="pill {{ o.status }}">{{ labels[o.status] }}</span></header>
+      <p>Boletos <strong>{{ o.numbers.replace(',', ', ') }}</strong> · {{ o.amount_cents | mxn }}</p>
+      <p class="muted">Pedido <span class="code">{{ o.code }}</span>
+        {% if o.status == 'paid' %}· {{ 'Mercado Pago' if o.method == 'mercadopago' else 'SPEI / efectivo' }}
+        {% elif o.status == 'pending' %}· vence el {{ o.expires_at | local_time }}
+          {% if o.mp_status in ('pending', 'in_process') %}· ficha OXXO generada{% endif %}
+        {% elif o.status == 'paid_late' %}· pagó con Mercado Pago después de que se liberaron sus números; devuélvele el dinero desde Mercado Pago
+        {% endif %}</p>
+      {% if o.status == 'pending' %}
+        <div class="actions">
+          <form method="post" action="/o/{{ o.code }}/paid"><button class="btn" type="submit">Marcar pagado</button></form>
+          <form method="post" action="/o/{{ o.code }}/cancel"><button class="btn secondary" type="submit">Liberar números</button></form>
+        </div>
+      {% endif %}
+    </article>
+  {% else %}
+    <p class="muted">Todavía nadie ha apartado boletos.</p>
+  {% endfor %}
+
+  <details {% if error or not raffle.spei_clabe %}open{% endif %}>
+    <summary>Datos para recibir pagos</summary>
+    <form method="post" action="/r/{{ raffle.slug }}/admin/payment-info">
+      {% include "_payment_fields.html" %}
+      <p><button class="btn block" type="submit">Guardar</button></p>
+    </form>
+  </details>
+{% endblock %}

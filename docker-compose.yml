@@ -65,6 +65,9 @@ services:
       KEYCLOAK_REALM: rifapp
       OIDC_CLIENT_ID: rifapp-web
       OIDC_CLIENT_SECRET: dev-only-change-me
+      MP_ACCESS_TOKEN: ${MP_ACCESS_TOKEN:-}
+      MP_WEBHOOK_SECRET: ${MP_WEBHOOK_SECRET:-}
+      RESERVATION_HOURS: ${RESERVATION_HOURS:-48}
     volumes:
       - web-data:/data
     ports:

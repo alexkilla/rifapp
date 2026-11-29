@@ -20,6 +20,8 @@
     <input id="total_tickets" name="total_tickets" type="number" inputmode="numeric" min="1" max="{{ max_tickets }}"
            value="{{ form.total_tickets or max_tickets }}" required>
     <p class="hint">Máximo {{ max_tickets }}.</p>
+
+    {% include "_payment_fields.html" %}
     <p><button class="btn block" type="submit">Crear rifa</button></p>
   </form>
 {% endblock %}
