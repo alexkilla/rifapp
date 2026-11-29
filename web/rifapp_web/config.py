@@ -16,6 +16,7 @@ class Settings:
     client_id: str
     client_secret: str
     database_path: str
+    media_dir: str = "media"  # uploaded raffle pictures
 
     @property
     def issuer(self) -> str:
@@ -43,4 +44,5 @@ def load_settings() -> Settings:
         client_id=os.environ.get("OIDC_CLIENT_ID", "rifapp-web"),
         client_secret=os.environ.get("OIDC_CLIENT_SECRET", "dev-only-change-me"),
         database_path=os.environ.get("DATABASE_PATH", "rifapp.db"),
+        media_dir=os.environ.get("MEDIA_DIR", "media"),
     )

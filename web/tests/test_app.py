@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from rifapp_web.auth import safe_next
 from rifapp_web.config import Settings
-from rifapp_web.main import create_app, public_name
+from rifapp_web.main import create_app, mxn, parse_mxn, public_name
 
 SECRET = "test-secret"
 
@@ -17,7 +17,7 @@ def settings(tmp_path):
     return Settings(
         app_url="http://testserver", session_secret=SECRET, keycloak_url="http://kc",
         keycloak_internal_url="http://kc", keycloak_realm="rifapp", client_id="rifapp-web",
-        client_secret="x", database_path=str(tmp_path / "test.db"),
+        client_secret="x", database_path=str(tmp_path / "test.db"), media_dir=str(tmp_path / "media"),
     )
 
 
@@ -35,8 +35,9 @@ def signed_in(client, user_id="u1", name="Ana María", email="ana@example.com"):
 
 
 def make_raffle(client, **fields):
-    data = {"title": "Rifa", "total_tickets": "10", "prize": "Moto", **fields}
-    r = client.post("/raffles", data=data)
+    files = fields.pop("files", None)
+    data = {"title": "Rifa", "total_tickets": "10", "prize": "Moto", "ticket_price": "50", **fields}
+    r = client.post("/raffles", data=data, files=files)
     assert r.status_code == 303
     return r.headers["location"].rsplit("/", 1)[1]
 
@@ -54,46 +55,117 @@ def test_safe_next(value, expected):
     assert safe_next(value) == expected
 
 
-def test_buying_requires_login_and_keeps_the_raffle(client, settings):
+def test_buying_requires_login_and_keeps_the_picked_numbers(client, settings):
     from rifapp_web.db import Database
     db = Database(settings.database_path)
     db.upsert_user("owner", "Owner")
-    slug = db.create_raffle("owner", "Rifa", "", "Moto", "", 10)
+    slug = db.create_raffle("owner", "Rifa", "", "Moto", 5000, 10)
 
     page = client.get(f"/r/{slug}")
     assert page.status_code == 200
     assert 'property="og:title" content="Rifa"' in page.text
+    assert "Boleto $50 MXN. Quedan 10 de 10 boletos. Moto" in page.text
 
-    r = client.get(f"/r/{slug}/buy")
+    r = client.get(f"/r/{slug}/buy?n=3&n=7")
     assert r.status_code == 303
-    assert r.headers["location"] == f"/login?next=%2Fr%2F{slug}%2Fbuy"
+    assert r.headers["location"] == f"/login?next=%2Fr%2F{slug}%2Fbuy%3Fn%3D3%26n%3D7"
+
+    # Nothing picked: back to the raffle instead of a login prompt.
+    assert client.get(f"/r/{slug}/buy").headers["location"] == f"/r/{slug}"
 
 
-def test_create_buy_draw_results(client, settings):
+def test_create_pick_buy_draw_results(client, settings):
     from rifapp_web.db import Database
     db = Database(settings.database_path)
     owner = signed_in(client, "owner", "Ana María")
     db.upsert_user(owner["id"], owner["name"], owner["email"])
     slug = make_raffle(client)
 
-    assert client.post(f"/r/{slug}/buy", data={"number": "3"}).status_code == 303
-    again = client.post(f"/r/{slug}/buy", data={"number": "3"})
-    assert "was just taken" in again.text
-    assert client.post(f"/r/{slug}/buy", data={"number": "99"}).status_code == 400
+    checkout = client.get(f"/r/{slug}/buy?n=7&n=3&n=99")
+    assert "<strong>3, 7</strong>" in checkout.text
+    assert "Total: <strong>$100 MXN</strong>" in checkout.text
+
+    r = client.post(f"/r/{slug}/buy", data={"n": ["3", "7"]})
+    assert r.status_code == 303
+    assert "apartados=3" in r.headers["location"]
+    again = client.post(f"/r/{slug}/buy", data={"n": ["3", "4"]})
+    assert again.status_code == 409
+    assert "Alguien acaba de apartar el 3" in again.text
+    assert db.taken_numbers(db.get_raffle(slug)["id"]) == {3, 7}  # 4 was not taken on its own
+    assert client.post(f"/r/{slug}/buy", data={"n": "99"}).status_code == 400
 
     page = client.get(f"/r/{slug}")
-    assert "Tus boletas: 3" in page.text
+    assert "Tus boletos: <strong>3, 7</strong>" in page.text
+    assert 'class="t mine"' in page.text
+    assert 'value="3"' not in page.text and 'value="4"' in page.text
 
     buyer = signed_in(client, "buyer", "Luis")
     db.upsert_user(buyer["id"], buyer["name"])
+    page = client.get(f"/r/{slug}")
+    assert page.text.count('class="t sold"') == 2
     assert client.post(f"/r/{slug}/draw").status_code == 403
 
     signed_in(client, "owner", "Ana María")
     assert client.post(f"/r/{slug}/draw").status_code == 303
     results = client.get(f"/r/{slug}/results")
-    assert "Boleta ganadora: <strong>3</strong>" in results.text
+    winning = db.get_raffle(slug)["winning_ticket"]
+    assert winning in (3, 7)
+    assert f"Boleto ganador: <strong>{winning}</strong>" in results.text
     assert "Ana M." in results.text
     assert "ana@example.com" not in results.text
+    assert 'type="checkbox"' not in client.get(f"/r/{slug}").text
+
+
+def test_raffle_is_limited_to_100_tickets(client, settings):
+    from rifapp_web.db import Database
+    Database(settings.database_path).upsert_user(signed_in(client)["id"], "Ana")
+    r = client.post("/raffles", data={"title": "Rifa", "total_tickets": "101", "ticket_price": "50"})
+    assert r.status_code == 400
+    assert "entre 1 y 100" in r.text
+    assert 'value="Rifa"' in r.text  # what they typed is kept
+    slug = make_raffle(client, total_tickets="100")
+    assert client.get(f"/r/{slug}").text.count('name="n"') == 100
+
+
+def test_picture_is_resized_and_used_for_the_whatsapp_preview(client, settings):
+    import io
+    from pathlib import Path
+    from PIL import Image
+
+    from rifapp_web.db import Database
+    photo = io.BytesIO()
+    Image.new("RGB", (4000, 3000), "red").save(photo, "JPEG")
+    Database(settings.database_path).upsert_user(signed_in(client)["id"], "Ana")
+    slug = make_raffle(client, files={"picture": ("moto.jpg", photo.getvalue(), "image/jpeg")})
+    page = client.get(f"/r/{slug}").text
+
+    og = page.split('property="og:image" content="')[1].split('"')[0]
+    assert og.startswith("http://testserver/media/") and og.endswith("-og.jpg")
+    preview = Path(settings.media_dir) / og.rsplit("/", 1)[1]
+    assert Image.open(preview).size == (1200, 630)
+    assert preview.stat().st_size < 300_000
+    img = page.split('<img src="')[1].split('"')[0]
+    assert client.get(img).status_code == 200
+    assert max(Image.open(Path(settings.media_dir) / img.rsplit("/", 1)[1]).size) == 1200
+
+    bad = client.post("/raffles", data={"title": "x", "total_tickets": "5", "ticket_price": "5"},
+                      files={"picture": ("x.jpg", b"not an image", "image/jpeg")})
+    assert bad.status_code == 400
+    assert "No pudimos leer la imagen" in bad.text
+
+
+@pytest.mark.parametrize("text,cents", [
+    ("50", 5000), ("$50", 5000), ("1,500", 150000), ("25.50", 2550), (" 20 MXN ", 2000),
+    ("abc", None), ("-5", None), ("1.234", None), ("", None), ("nan", None),
+])
+def test_parse_mxn(text, cents):
+    assert parse_mxn(text) == cents
+
+
+def test_mxn():
+    assert mxn(5000) == "$50"
+    assert mxn(2550) == "$25.50"
+    assert mxn(150000) == "$1,500"
 
 
 def test_public_name_hides_contact_details():

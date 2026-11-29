@@ -1,13 +1,25 @@
 {% extends "base.html" %}
+{% block title %}Nueva rifa · Rifapp{% endblock %}
 {% block content %}
   <h1>Nueva rifa</h1>
-  <form method="post" action="/raffles">
-    <label for="title">Nombre</label><input id="title" name="title" required maxlength="120">
-    <label for="prize">Premio</label><input id="prize" name="prize" maxlength="200">
-    <label for="ticket_price">Precio por boleta</label><input id="ticket_price" name="ticket_price" maxlength="40">
-    <label for="total_tickets">Número de boletas</label>
-    <input id="total_tickets" name="total_tickets" type="number" min="1" max="10000" value="100" required>
-    <label for="description">Descripción</label><textarea id="description" name="description" rows="3"></textarea>
-    <p><button class="btn" type="submit">Crear</button></p>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <form method="post" action="/raffles" enctype="multipart/form-data">
+    <label for="picture">Foto principal</label>
+    <input id="picture" name="picture" type="file" accept="image/*" required>
+    <p class="hint">Es la imagen que se ve en la rifa y en WhatsApp al compartir el enlace.</p>
+    <label for="title">Nombre de la rifa</label>
+    <input id="title" name="title" required maxlength="120" value="{{ form.title or '' }}">
+    <label for="description">Descripción</label>
+    <textarea id="description" name="description" rows="4" maxlength="2000">{{ form.description or '' }}</textarea>
+    <label for="prize">Premio <span class="muted">(opcional)</span></label>
+    <input id="prize" name="prize" maxlength="200" value="{{ form.prize or '' }}">
+    <label for="ticket_price">Precio por boleto (MXN)</label>
+    <input id="ticket_price" name="ticket_price" inputmode="decimal" required placeholder="50" maxlength="12"
+           value="{{ form.ticket_price or '' }}">
+    <label for="total_tickets">Número de boletos</label>
+    <input id="total_tickets" name="total_tickets" type="number" inputmode="numeric" min="1" max="{{ max_tickets }}"
+           value="{{ form.total_tickets or max_tickets }}" required>
+    <p class="hint">Máximo {{ max_tickets }}.</p>
+    <p><button class="btn block" type="submit">Crear rifa</button></p>
   </form>
 {% endblock %}

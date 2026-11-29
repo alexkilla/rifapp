@@ -1,34 +1,149 @@
 {% extends "base.html" %}
 {% block title %}{{ raffle.title }} · Rifapp{% endblock %}
 {% block meta %}
-  {# Open Graph tags give the link a proper preview in WhatsApp chats. #}
-  <meta property="og:title" content="{{ raffle.title }}">
-  <meta property="og:description" content="{{ raffle.prize or raffle.description or 'Compra tu boleta en Rifapp' }}">
-  <meta property="og:url" content="{{ share_url }}">
+  {# Open Graph tags give the link a large preview card in WhatsApp chats. #}
+  <meta name="description" content="{{ og_description }}">
+  <meta property="og:site_name" content="Rifapp">
+  <meta property="og:locale" content="es_MX">
   <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ raffle.title }}">
+  <meta property="og:description" content="{{ og_description }}">
+  <meta property="og:url" content="{{ share_url }}">
+  {% if og_image %}
+  <meta property="og:image" content="{{ og_image }}">
+  {% if og_image.startswith('https://') %}<meta property="og:image:secure_url" content="{{ og_image }}">{% endif %}
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="{{ raffle.title }}">
+  <meta name="twitter:card" content="summary_large_image">
+  {% endif %}
+  <link rel="canonical" href="{{ share_url }}">
+{% endblock %}
+{% block head %}
+  <style>
+    .hero { padding: 0; overflow: hidden; }
+    .hero img { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: cover; background: var(--sold); }
+    .hero .body { padding: 1rem; }
+    .hero p.desc { margin: .25rem 0 .75rem; white-space: pre-line; }
+    .facts { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin: 0; }
+    .facts div { background: var(--green-soft); border-radius: .6rem; padding: .6rem .75rem; }
+    .facts dt { font-size: .8rem; color: var(--muted); }
+    .facts dd { margin: 0; font-size: 1.25rem; font-weight: 700; }
+    .progress { height: .4rem; background: var(--sold); border-radius: 1rem; margin-top: .75rem; overflow: hidden; }
+    .progress span { display: block; height: 100%; background: var(--green); }
+    h2 { font-size: 1.15rem; margin: 1.25rem 0 .25rem; }
+    .legend { display: flex; flex-wrap: wrap; gap: .4rem .9rem; font-size: .85rem; color: var(--muted); margin: .25rem 0 .75rem; }
+    .legend i { display: inline-block; width: .9rem; height: .9rem; border-radius: .25rem; vertical-align: -2px; margin-right: .25rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(3.1rem, 1fr)); gap: .4rem; }
+    .t { position: relative; display: block; margin: 0; font-weight: 600; }
+    .t input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    .t span { display: flex; align-items: center; justify-content: center; height: 2.9rem; border-radius: .55rem;
+              border: 1.5px solid var(--green); color: var(--green); background: #fff; font-size: 1rem;
+              user-select: none; -webkit-tap-highlight-color: transparent; }
+    .t input:checked + span { background: var(--green); color: #fff; }
+    .t input:focus-visible + span { outline: 3px solid var(--gold); outline-offset: 1px; }
+    .t.sold span { border-color: transparent; background: var(--sold); color: #9aa3a8; text-decoration: line-through; }
+    .t.mine span { border-color: var(--gold); background: #fff6d6; color: #7a5a00; }
+    .legend .l-av { border: 1.5px solid var(--green); }
+    .legend .l-sel { background: var(--green); }
+    .legend .l-sold { background: var(--sold); }
+    .legend .l-mine { background: #fff6d6; border: 1.5px solid var(--gold); }
+    .checkout { position: sticky; bottom: 0; margin: 1rem -1rem 0; padding: .75rem 1rem calc(.75rem + env(safe-area-inset-bottom));
+                background: #fff; border-top: 1px solid var(--line); display: flex; gap: .75rem; align-items: center; }
+    .checkout .sum { flex: 1; font-size: .95rem; }
+    .checkout .sum strong { display: block; font-size: 1.1rem; }
+    .actions { display: grid; gap: .6rem; margin-top: 1.25rem; }
+  </style>
 {% endblock %}
 {% block content %}
-  <h1>{{ raffle.title }}</h1>
-  {% if raffle.prize %}<p><strong>Premio:</strong> {{ raffle.prize }}</p>{% endif %}
-  {% if raffle.ticket_price %}<p><strong>Boleta:</strong> {{ raffle.ticket_price }}</p>{% endif %}
-  {% if raffle.description %}<p>{{ raffle.description }}</p>{% endif %}
-  <p class="muted">{{ raffle.sold }} de {{ raffle.total_tickets }} boletas vendidas</p>
+  {% if just_bought %}
+    <p class="notice">¡Listo! Apartaste {{ 'el boleto' if just_bought|length == 1 else 'los boletos' }}
+      <strong>{{ just_bought | join(", ") }}</strong>.</p>
+  {% endif %}
+
+  <article class="card hero">
+    {% if raffle.image %}
+      <img src="/media/{{ raffle.image }}" alt="{{ raffle.title }}" fetchpriority="high" decoding="async">
+    {% endif %}
+    <div class="body">
+      <h1>{{ raffle.title }}</h1>
+      {% if raffle.prize %}<p><strong>Premio:</strong> {{ raffle.prize }}</p>{% endif %}
+      {% if raffle.description %}<p class="desc">{{ raffle.description }}</p>{% endif %}
+      <dl class="facts">
+        <div><dt>Precio por boleto</dt><dd>{{ raffle.ticket_price_cents | mxn }} <small>MXN</small></dd></div>
+        <div><dt>Boletos</dt><dd>{{ raffle.total_tickets }}</dd></div>
+      </dl>
+      <div class="progress" aria-hidden="true"><span style="width: {{ (raffle.sold * 100 / raffle.total_tickets) | round(1) }}%"></span></div>
+      <p class="muted" style="margin:.4rem 0 0">
+        {% if available %}Quedan <strong>{{ available }}</strong> de {{ raffle.total_tickets }} boletos{% else %}Boletos agotados{% endif %}
+      </p>
+    </div>
+  </article>
 
   {% if raffle.winning_ticket is not none %}
-    <p><a class="btn" href="/r/{{ raffle.slug }}/results">Ver ganador</a></p>
-  {% else %}
-    <p><a class="btn" href="/r/{{ raffle.slug }}/buy">Comprar boleta</a></p>
+    <p class="notice">Esta rifa ya se sorteó. Número ganador: <strong>{{ raffle.winning_ticket }}</strong>.</p>
+    <p><a class="btn block" href="/r/{{ raffle.slug }}/results">Ver ganador</a></p>
   {% endif %}
 
   {% if my_tickets %}
-    <div class="card">Tus boletas: {{ my_tickets | join(", ") }}</div>
+    <p class="card">Tus boletos: <strong>{{ my_tickets | join(", ") }}</strong></p>
   {% endif %}
 
-  <p><a class="btn secondary" href="{{ whatsapp_url }}">Compartir por WhatsApp</a></p>
+  <h2>{% if raffle.winning_ticket is none and available %}Elige tus números{% else %}Boletos{% endif %}</h2>
+  <div class="legend">
+    <span><i class="l-av"></i>Disponible</span>
+    <span><i class="l-sel"></i>Seleccionado</span>
+    <span><i class="l-sold"></i>Vendido</span>
+    {% if user %}<span><i class="l-mine"></i>Tuyo</span>{% endif %}
+  </div>
 
-  {% if is_owner and raffle.winning_ticket is none %}
-    <form method="post" action="/r/{{ raffle.slug }}/draw">
-      <button class="btn secondary" type="submit">Sortear ganador</button>
-    </form>
+  {% set open = raffle.winning_ticket is none and available %}
+  <form id="pick" method="get" action="/r/{{ raffle.slug }}/buy">
+    <div class="grid" role="group" aria-label="Números de boleto">
+      {% for number, state, selected in grid %}
+        {% if state == "available" and open %}
+          <label class="t"><input type="checkbox" name="n" value="{{ number }}"{% if selected %} checked{% endif %}><span>{{ number }}</span></label>
+        {% elif state == "available" %}
+          <span class="t"><span>{{ number }}</span></span>
+        {% else %}
+          <span class="t {{ state }}" title="{{ 'Tuyo' if state == 'mine' else 'Vendido' }}"><span>{{ number }}</span></span>
+        {% endif %}
+      {% endfor %}
+    </div>
+    {% if open %}
+      <div class="checkout">
+        <div class="sum" id="sum" aria-live="polite">Toca los números que quieres</div>
+        <button class="btn" type="submit" id="go">Comprar</button>
+      </div>
+    {% endif %}
+  </form>
+
+  <div class="actions">
+    <a class="btn secondary block" href="{{ whatsapp_url }}">Compartir por WhatsApp</a>
+    {% if is_owner and raffle.winning_ticket is none %}
+      <form method="post" action="/r/{{ raffle.slug }}/draw">
+        <button class="btn secondary block" type="submit">Sortear ganador</button>
+      </form>
+    {% endif %}
+  </div>
+
+  {% if open %}
+  <script>
+    (function () {
+      var form = document.getElementById("pick"), sum = document.getElementById("sum"), go = document.getElementById("go");
+      var price = {{ raffle.ticket_price_cents }};
+      var fmt = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN", minimumFractionDigits: price % 100 ? 2 : 0 });
+      function update() {
+        var picked = Array.prototype.map.call(form.querySelectorAll("input[name=n]:checked"), function (i) { return i.value; });
+        go.disabled = picked.length === 0;
+        sum.innerHTML = picked.length === 0 ? "Toca los números que quieres"
+          : "<span>" + picked.length + (picked.length === 1 ? " boleto: " : " boletos: ") + picked.join(", ") + "</span>"
+            + "<strong>" + fmt.format(picked.length * price / 100) + " MXN</strong>";
+      }
+      form.addEventListener("change", update);
+      update();
+    })();
+  </script>
   {% endif %}
 {% endblock %}

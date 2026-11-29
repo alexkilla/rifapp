@@ -1,23 +1,37 @@
 <!doctype html>
-<html lang="es">
+<html lang="es-MX">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b6e4f">
   <title>{% block title %}Rifapp{% endblock %}</title>
   {% block meta %}{% endblock %}
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 34rem; margin: 0 auto; padding: 1rem; color: #1b1b1b; }
-    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
-    a { color: #0b6e4f; }
-    .btn { display: inline-block; background: #0b6e4f; color: #fff; padding: .7rem 1.1rem; border-radius: .5rem;
-           text-decoration: none; border: 0; font-size: 1rem; cursor: pointer; }
-    .btn.secondary { background: #e8f3ee; color: #0b6e4f; }
-    .card { border: 1px solid #ddd; border-radius: .75rem; padding: 1rem; margin-bottom: 1rem; }
-    label { display: block; margin: .8rem 0 .3rem; font-weight: 600; }
-    input, textarea, select { width: 100%; padding: .6rem; font-size: 1rem; box-sizing: border-box; }
-    .muted { color: #666; }
-    .error { color: #b00020; }
+    :root { --green: #0b6e4f; --green-soft: #e6f2ed; --ink: #1b1b1b; --muted: #666; --line: #e2e2e2;
+            --sold: #eceff1; --gold: #f4b400; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; max-width: 36rem;
+           margin: 0 auto; padding: .75rem 1rem 1rem; color: var(--ink); line-height: 1.4;
+           -webkit-text-size-adjust: 100%; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; font-size: .95rem; }
+    header nav { text-align: right; }
+    a { color: var(--green); }
+    h1 { font-size: 1.5rem; line-height: 1.2; margin: 0 0 .5rem; }
+    .btn { display: inline-block; background: var(--green); color: #fff; padding: .8rem 1.2rem; border-radius: .6rem;
+           text-decoration: none; border: 0; font-size: 1rem; font-weight: 600; cursor: pointer; text-align: center; }
+    .btn.block { display: block; width: 100%; }
+    .btn.secondary { background: var(--green-soft); color: var(--green); }
+    .btn[disabled] { opacity: .45; cursor: default; }
+    .card { border: 1px solid var(--line); border-radius: .9rem; padding: 1rem; margin-bottom: 1rem; background: #fff; }
+    label { display: block; margin: .9rem 0 .3rem; font-weight: 600; }
+    input, textarea, select { width: 100%; padding: .7rem; font-size: 1rem; border: 1px solid #ccc; border-radius: .5rem;
+                              font-family: inherit; }
+    .hint { font-size: .85rem; color: var(--muted); margin: .25rem 0 0; }
+    .muted { color: var(--muted); }
+    .error { color: #b00020; background: #fdecee; padding: .7rem .9rem; border-radius: .6rem; }
+    .notice { background: var(--green-soft); padding: .8rem .9rem; border-radius: .6rem; }
   </style>
+  {% block head %}{% endblock %}
 </head>
 <body>
   <header>
@@ -26,7 +40,7 @@
       {% if user %}
         <span class="muted">{{ user.name or user.phone_number }}</span> · <a href="/logout">Salir</a>
       {% else %}
-        <a href="/login?next={{ request.url.path | urlencode }}">Ingresar</a>
+        <a href="/login?next={{ (request.url.path ~ ('?' ~ request.url.query if request.url.query else '')) | urlencode }}">Ingresar</a>
       {% endif %}
     </nav>
   </header>

@@ -28,6 +28,9 @@ def current_user(request: Request) -> dict | None:
 
 def login_redirect(request: Request, next_path: str | None = None) -> RedirectResponse:
     path = next_path or request.url.path
+    if next_path is None and request.url.query:
+        # Keeps e.g. the ticket numbers someone picked before being asked to sign in.
+        path += "?" + request.url.query
     return RedirectResponse(f"/login?{urlencode({'next': path})}", status_code=303)
 
 
