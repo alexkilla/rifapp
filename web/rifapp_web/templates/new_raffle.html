@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>Nueva rifa</h1>
+  <form method="post" action="/raffles">
+    <label for="title">Nombre</label><input id="title" name="title" required maxlength="120">
+    <label for="prize">Premio</label><input id="prize" name="prize" maxlength="200">
+    <label for="ticket_price">Precio por boleta</label><input id="ticket_price" name="ticket_price" maxlength="40">
+    <label for="total_tickets">Número de boletas</label>
+    <input id="total_tickets" name="total_tickets" type="number" min="1" max="10000" value="100" required>
+    <label for="description">Descripción</label><textarea id="description" name="description" rows="3"></textarea>
+    <p><button class="btn" type="submit">Crear</button></p>
+  </form>
+{% endblock %}

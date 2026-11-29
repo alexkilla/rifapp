@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>{{ raffle.title }}</h1>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  {% if available %}
+    <form method="post" action="/r/{{ raffle.slug }}/buy">
+      <label for="number">Elige tu número</label>
+      <select id="number" name="number">
+        {% for n in available %}<option value="{{ n }}">{{ n }}</option>{% endfor %}
+      </select>
+      <p><button class="btn" type="submit">Comprar</button></p>
+    </form>
+    <p class="muted">El pago todavía no está integrado: la boleta queda apartada a tu nombre.</p>
+  {% else %}
+    <p>Se vendieron todas las boletas.</p>
+  {% endif %}
+  <p><a href="/r/{{ raffle.slug }}">Volver a la rifa</a></p>
+{% endblock %}

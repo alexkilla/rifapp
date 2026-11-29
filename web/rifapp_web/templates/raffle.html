@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}{{ raffle.title }} · Rifapp{% endblock %}
+{% block meta %}
+  {# Open Graph tags give the link a proper preview in WhatsApp chats. #}
+  <meta property="og:title" content="{{ raffle.title }}">
+  <meta property="og:description" content="{{ raffle.prize or raffle.description or 'Compra tu boleta en Rifapp' }}">
+  <meta property="og:url" content="{{ share_url }}">
+  <meta property="og:type" content="website">
+{% endblock %}
+{% block content %}
+  <h1>{{ raffle.title }}</h1>
+  {% if raffle.prize %}<p><strong>Premio:</strong> {{ raffle.prize }}</p>{% endif %}
+  {% if raffle.ticket_price %}<p><strong>Boleta:</strong> {{ raffle.ticket_price }}</p>{% endif %}
+  {% if raffle.description %}<p>{{ raffle.description }}</p>{% endif %}
+  <p class="muted">{{ raffle.sold }} de {{ raffle.total_tickets }} boletas vendidas</p>
+
+  {% if raffle.winning_ticket is not none %}
+    <p><a class="btn" href="/r/{{ raffle.slug }}/results">Ver ganador</a></p>
+  {% else %}
+    <p><a class="btn" href="/r/{{ raffle.slug }}/buy">Comprar boleta</a></p>
+  {% endif %}
+
+  {% if my_tickets %}
+    <div class="card">Tus boletas: {{ my_tickets | join(", ") }}</div>
+  {% endif %}
+
+  <p><a class="btn secondary" href="{{ whatsapp_url }}">Compartir por WhatsApp</a></p>
+
+  {% if is_owner and raffle.winning_ticket is none %}
+    <form method="post" action="/r/{{ raffle.slug }}/draw">
+      <button class="btn secondary" type="submit">Sortear ganador</button>
+    </form>
+  {% endif %}
+{% endblock %}

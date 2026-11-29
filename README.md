@@ -1,1 +1,22 @@
 # rifapp
+
+Raffle app: create raffles, share them on WhatsApp, buy tickets, see the winner.
+
+- `web/`: the web app (FastAPI). Raffle pages, ticket buying, results.
+- `keycloak/`: Keycloak setup for login (Google, plus a phone-number login that is built but off).
+- `docker-compose.yml`: runs Keycloak, its database and the web app locally.
+
+```bash
+cp .env.example .env   # add Google OAuth client ID/secret, see docs/auth.md
+docker compose up --build
+# App: http://localhost:8000   Keycloak: http://localhost:8080 (admin/admin)
+```
+
+How login works, and how to configure it: [docs/auth.md](docs/auth.md).
+
+## Tests
+
+```bash
+cd web && pip install -r requirements-dev.txt && pytest
+cd keycloak/phone-otp-authenticator && mvn package   # authenticator + unit tests
+```

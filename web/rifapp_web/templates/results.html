@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>{{ raffle.title }}</h1>
+  {% if raffle.winning_ticket is none %}
+    <p>Esta rifa todavía no se ha sorteado.</p>
+  {% else %}
+    <div class="card">
+      <p>Boleta ganadora: <strong>{{ raffle.winning_ticket }}</strong></p>
+      <p>Ganador: {{ winner | public_name }}</p>
+    </div>
+  {% endif %}
+  <p><a href="/r/{{ raffle.slug }}">Volver a la rifa</a></p>
+{% endblock %}

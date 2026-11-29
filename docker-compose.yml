@@ -1,0 +1,78 @@
+# Local development stack: Keycloak (+ Postgres) with phone-number login, and the Rifapp web app.
+#   docker compose up --build
+#   App:      http://localhost:8000
+#   Keycloak: http://localhost:8080  (admin console: admin / admin)
+# Sign-in is with Google: put GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in a .env file first (see docs/auth.md).
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: keycloak
+    volumes:
+      - keycloak-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak"]
+      interval: 5s
+      retries: 20
+
+  keycloak:
+    build: ./keycloak
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: keycloak
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # Browsers use localhost:8080; the app container talks to keycloak:8080.
+      KC_HOSTNAME: http://localhost:8080
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      # Google sign-in (OAuth client from Google Cloud console, see docs/auth.md).
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      # Login methods, applied when the realm is first imported (see docs/auth.md):
+      #   default:            Google only, users go straight to Google
+      #   phone login on:     PHONE_LOGIN=ALTERNATIVE GOOGLE_AUTO_REDIRECT=DISABLED
+      GOOGLE_AUTO_REDIRECT: ${GOOGLE_AUTO_REDIRECT:-ALTERNATIVE}
+      PHONE_LOGIN: ${PHONE_LOGIN:-DISABLED}
+      # Phone login only. "log" prints codes to this container's log (dev only, no SMS sent).
+      PHONE_OTP_SENDER: log
+      # Country code assumed when someone types a number without "+", e.g. 57. Empty = require "+".
+      PHONE_OTP_DEFAULT_COUNTRY_CODE: ${PHONE_OTP_DEFAULT_COUNTRY_CODE:-}
+      RIFAPP_URL: http://localhost:8000
+      RIFAPP_CLIENT_SECRET: dev-only-change-me
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 5s
+      retries: 60
+
+  web:
+    build: ./web
+    environment:
+      APP_URL: http://localhost:8000
+      SESSION_SECRET: dev-only-change-me
+      KEYCLOAK_URL: http://localhost:8080
+      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+      KEYCLOAK_REALM: rifapp
+      OIDC_CLIENT_ID: rifapp-web
+      OIDC_CLIENT_SECRET: dev-only-change-me
+    volumes:
+      - web-data:/data
+    ports:
+      - "8000:8000"
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+volumes:
+  keycloak-db:
+  web-data:
