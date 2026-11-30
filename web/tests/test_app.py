@@ -10,6 +10,9 @@ from rifapp_web.config import Settings
 from rifapp_web.main import create_app, mxn, parse_mxn, public_name
 
 SECRET = "test-secret"
+VALID_CLABE = "002010077777777771"
+PAYMENT_FIELDS = {"spei_clabe": VALID_CLABE, "spei_holder": "Ana María López", "organizer_whatsapp": "5512345678",
+                  "draw_at": "2099-12-14T20:00"}
 
 
 @pytest.fixture
@@ -18,6 +21,7 @@ def settings(tmp_path):
         app_url="http://testserver", session_secret=SECRET, keycloak_url="http://kc",
         keycloak_internal_url="http://kc", keycloak_realm="rifapp", client_id="rifapp-web",
         client_secret="x", database_path=str(tmp_path / "test.db"), media_dir=str(tmp_path / "media"),
+        admin_emails=("ana@example.com",),
     )
 
 
@@ -36,10 +40,10 @@ def signed_in(client, user_id="u1", name="Ana María", email="ana@example.com"):
 
 def make_raffle(client, **fields):
     files = fields.pop("files", None)
-    data = {"title": "Rifa", "total_tickets": "10", "prize": "Moto", "ticket_price": "50", **fields}
+    data = {"title": "Rifa", "total_tickets": "10", "prize": "Moto", "ticket_price": "50", **PAYMENT_FIELDS, **fields}
     r = client.post("/raffles", data=data, files=files)
     assert r.status_code == 303
-    return r.headers["location"].rsplit("/", 1)[1]
+    return r.headers["location"].split("?")[0].rsplit("/", 1)[1]
 
 
 @pytest.mark.parametrize("value,expected", [
@@ -110,21 +114,28 @@ def test_create_pick_reserve_pay_draw_results(client, settings):
     assert client.post(f"/r/{slug}/draw").status_code == 403
 
     signed_in(client, "owner", "Ana María")
-    # Nothing paid yet: no winner can come out of held numbers.
-    client.post(f"/r/{slug}/draw")
+    # Nothing paid yet: no winner can come out of held numbers, and the organizer is told why.
+    confirm = client.get(f"/r/{slug}/draw")
+    assert "Hay 2 boletos apartados sin pagar" in confirm.text
+    assert 'action="/r/' not in confirm.text  # no draw button with nothing paid
+    nothing = client.post(f"/r/{slug}/draw")
+    assert nothing.status_code == 409 and "Todavía no hay boletos pagados" in nothing.text
     assert db.get_raffle(slug)["winning_ticket"] is None
     assert client.post(f"/o/{code}/paid").status_code == 303
     signed_in(client, "buyer", "Luis")
     assert client.get(f"/r/{slug}").text.count('class="t sold"') == 2
 
     signed_in(client, "owner", "Ana María")
+    assert "Sí, sortear entre 2 boletos" in client.get(f"/r/{slug}/draw").text
     assert client.post(f"/r/{slug}/draw").status_code == 303
     results = client.get(f"/r/{slug}/results")
     winning = db.get_raffle(slug)["winning_ticket"]
     assert winning in (3, 7)
-    assert f"Boleto ganador: <strong>{winning}</strong>" in results.text
+    assert f'class="ball">{winning}<' in results.text
     assert "Ana M." in results.text
     assert "ana@example.com" not in results.text
+    assert "entre 2 boletos pagados" in results.text
+    assert client.get(f"/r/{slug}/draw").headers["location"] == f"/r/{slug}/results"
     assert 'type="checkbox"' not in client.get(f"/r/{slug}").text
 
 
@@ -214,12 +225,130 @@ def test_picture_is_optional_and_form_keeps_values_on_error(client, settings):
     saved = bad.text.split('name="picture_saved" value="')[1].split('"')[0]
 
     ok = client.post("/raffles", data={"title": "Moto", "total_tickets": "10", "ticket_price": "50",
-                                       "picture_saved": saved}, follow_redirects=False)
+                                       "picture_saved": saved, **PAYMENT_FIELDS}, follow_redirects=False)
     assert ok.status_code == 303
     assert f'src="/media/{saved}"' in client.get(ok.headers["location"]).text
 
     # A forged picture name is ignored.
     forged = client.post("/raffles", data={"title": "X", "total_tickets": "5", "ticket_price": "5",
-                                           "picture_saved": "../rifapp.db"}, follow_redirects=False)
+                                           "picture_saved": "../rifapp.db", **PAYMENT_FIELDS}, follow_redirects=False)
     assert forged.status_code == 303
     assert "default-raffle.jpg" in client.get(forged.headers["location"]).text
+
+
+def test_a_raffle_needs_a_way_to_get_paid(client, settings):
+    from rifapp_web.db import Database
+    Database(settings.database_path).upsert_user(signed_in(client)["id"], "Ana")
+    base = {"title": "Rifa", "total_tickets": "10", "ticket_price": "50", "draw_at": "2099-12-14T20:00"}
+    # No Mercado Pago here, so SPEI is the only way to pay: the CLABE is required.
+    no_clabe = client.post("/raffles", data={**base, "organizer_whatsapp": "5512345678"})
+    assert no_clabe.status_code == 400 and "Pon tu CLABE" in no_clabe.text
+    no_whatsapp = client.post("/raffles", data={**base, "spei_clabe": VALID_CLABE, "spei_holder": "Ana"})
+    assert no_whatsapp.status_code == 400 and "Pon tu WhatsApp" in no_whatsapp.text
+    assert client.post("/raffles", data={**base, **PAYMENT_FIELDS}).status_code == 303
+
+
+def test_only_approved_organizers_create_raffles(client, settings):
+    from rifapp_web.db import Database
+    db = Database(settings.database_path)
+    luis = signed_in(client, "luis", "Luis", "luis@example.com")
+    db.upsert_user(luis["id"], luis["name"], luis["email"])
+
+    assert client.get("/raffles/new").headers["location"] == "/organizer"
+    data = {"title": "Rifa", "total_tickets": "10", "ticket_price": "50", **PAYMENT_FIELDS}
+    assert client.post("/raffles", data=data).headers["location"] == "/organizer"
+    assert "Pedir acceso para organizar" in client.get("/organizer").text
+    assert client.post("/organizer/request").status_code == 303
+    assert "Recibimos tu solicitud" in client.get("/organizer").text
+    assert "en revisión" in client.get("/").text
+    assert client.get("/admin").status_code == 404  # not an admin
+
+    signed_in(client)  # ana@example.com, an admin
+    admin = client.get("/admin")
+    assert "Luis" in admin.text and "Pidió acceso" in admin.text
+    assert client.post("/admin/organizers/luis", data={"action": "approve"}).status_code == 303
+    assert "Aprobado" in client.get("/admin").text
+
+    signed_in(client, "luis", "Luis", "luis@example.com")
+    r = client.post("/raffles", data=data)
+    assert r.status_code == 303 and r.headers["location"].endswith("?lista=1")
+    ready = client.get(r.headers["location"]).text
+    assert "¡Tu rifa está lista!" in ready and "Compartir por WhatsApp" in ready
+
+    signed_in(client)
+    client.post("/admin/organizers/luis", data={"action": "remove"})
+    signed_in(client, "luis", "Luis", "luis@example.com")
+    assert client.post("/raffles", data=data).headers["location"] == "/organizer"
+    assert "no puede crear rifas" in client.get("/organizer").text
+
+
+def test_people_who_already_had_raffles_stay_organizers(settings):
+    from rifapp_web.db import Database
+    db = Database(settings.database_path)
+    db.upsert_user("old", "Old")
+    db.create_raffle("old", "Rifa", "", "", 5000, 10)
+    assert db.get_user("old")["organizer_status"] is None
+    Database(settings.database_path)  # next start
+    assert db.get_user("old")["organizer_status"] == "approved"
+
+
+def test_draw_date_is_required_and_shown(client, settings):
+    from rifapp_web.db import Database
+    db = Database(settings.database_path)
+    db.upsert_user(signed_in(client)["id"], "Ana", "ana@example.com")
+    base = {"title": "Rifa", "total_tickets": "10", "ticket_price": "50", **PAYMENT_FIELDS}
+    missing = client.post("/raffles", data={**base, "draw_at": ""})
+    assert missing.status_code == 400 and "Elige la fecha y hora del sorteo" in missing.text
+    past = client.post("/raffles", data={**base, "draw_at": "2020-01-01T20:00"})
+    assert past.status_code == 400 and "ya pasó" in past.text
+
+    slug = make_raffle(client)
+    raffle = db.get_raffle(slug)
+    assert raffle["draw_at"] == "2099-12-15T02:00:00+00:00"  # 8 p.m. in Mexico City
+    page = client.get(f"/r/{slug}").text
+    assert "lunes 14 de diciembre, 8:00 p.m." in page  # shown on the page and in the WhatsApp preview
+    assert page.count("Sorteo el lunes 14 de diciembre") == 2
+
+    admin = client.get(f"/r/{slug}/admin").text
+    assert 'value="2099-12-14T20:00"' in admin
+    assert client.post(f"/r/{slug}/admin/draw-date", data={"draw_at": "2099-12-20T18:30"}).status_code == 303
+    assert "6:30 p.m." in client.get(f"/r/{slug}").text
+    assert "Si sorteas antes" in client.get(f"/r/{slug}/draw").text
+
+
+def test_my_tickets_and_results_page(client, settings):
+    from rifapp_web.db import Database
+    db = Database(settings.database_path)
+    db.upsert_user("owner", "Ana María", "ana@example.com")
+    slug = db.create_raffle("owner", "Rifa de la moto", "", "Moto", 5000, 10, draw_at="2099-12-15T02:00:00+00:00")
+    buyer = signed_in(client, "buyer", "Luis Pérez", "luis@example.com")
+    db.upsert_user(buyer["id"], buyer["name"], buyer["email"])
+    code = client.post(f"/r/{slug}/buy", data={"n": "5"}).headers["location"].rsplit("/", 1)[1]
+
+    home = client.get("/").text
+    assert "Mis boletos" in home and "Rifa de la moto" in home and f'href="/o/{code}"' in home
+    assert "Falta pagar" in home and "Sorteo el lunes 14 de diciembre" in home
+
+    pending = client.get(f"/r/{slug}/results").text
+    assert "todavía no se ha sorteado" in pending and "lunes 14 de diciembre" in pending
+
+    signed_in(client, "owner", "Ana María")
+    client.post(f"/o/{code}/paid")
+    client.post(f"/r/{slug}/draw")
+
+    signed_in(client, "buyer", "Luis Pérez", "luis@example.com")
+    results = client.get(f"/r/{slug}/results").text
+    assert "¡Ganaste!" in results and 'class="ball">5<' in results
+    assert 'property="og:title" content="Resultado: Rifa de la moto"' in results
+    assert "Boleto ganador: 5. Ganador: Luis P." in results
+    assert "wa.me/?text=" in results
+    assert f'href="/r/{slug}/results"' in client.get("/").text
+
+    signed_in(client, "other", "Otro")
+    assert "¡Ganaste!" not in client.get(f"/r/{slug}/results").text
+
+
+def test_home_page_for_newcomers(client):
+    page = client.get("/").text
+    assert "Crear mi rifa con Google" in page and "Compártela por WhatsApp" in page
+    assert "Transferencia SPEI" in page and "OXXO" not in page  # card only on admin raffles by default

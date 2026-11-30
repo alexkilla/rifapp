@@ -30,6 +30,8 @@
     .facts div { background: var(--green-soft); border-radius: .6rem; padding: .6rem .75rem; }
     .facts dt { font-size: .8rem; color: var(--muted); }
     .facts dd { margin: 0; font-size: 1.25rem; font-weight: 700; }
+  .facts .when { grid-column: 1 / -1; }
+  .facts .when dd { font-size: 1.05rem; }
     .progress { height: .4rem; background: var(--sold); border-radius: 1rem; margin-top: .75rem; overflow: hidden; }
     .progress span { display: block; height: 100%; background: var(--green); }
     h2 { font-size: 1.15rem; margin: 1.25rem 0 .25rem; }
@@ -60,6 +62,9 @@
     .checkout .sum { flex: 1; font-size: .95rem; }
     .checkout .sum strong { display: block; font-size: 1.1rem; }
     .actions { display: grid; gap: .6rem; margin-top: 1.25rem; }
+  .ready { border: 2px solid var(--green); }
+  .share-link { display: flex; gap: .5rem; }
+  .share-link input { flex: 1; min-width: 0; margin: 0; }
   </style>
 {% endblock %}
 {% block content %}
@@ -72,6 +77,9 @@
       <dl class="facts">
         <div><dt>Precio por boleto</dt><dd>{{ raffle.ticket_price_cents | mxn }} <small>MXN</small></dd></div>
         <div><dt>Boletos</dt><dd>{{ raffle.total_tickets }}</dd></div>
+        {% if raffle.draw_at and raffle.winning_ticket is none %}
+        <div class="when"><dt>Sorteo</dt><dd>{{ raffle.draw_at | local_time }}</dd></div>
+        {% endif %}
       </dl>
       <div class="progress" aria-hidden="true"><span style="width: {{ (raffle.sold * 100 / raffle.total_tickets) | round(1) }}%"></span></div>
       <p class="muted" style="margin:.4rem 0 0">
@@ -80,6 +88,23 @@
     </div>
   </article>
 
+  {% if just_created and is_owner %}
+  <section class="card ready">
+    <h2 style="margin-top:0">¡Tu rifa está lista!</h2>
+    <p>Comparte el enlace en tus grupos de WhatsApp. Quien lo abra puede elegir sus números y pagar.</p>
+    <p><a class="btn block" href="{{ whatsapp_url }}">Compartir por WhatsApp</a></p>
+    <div class="share-link"><input id="share-url" value="{{ share_url }}" readonly aria-label="Enlace de la rifa">
+      <button class="btn secondary" type="button" id="copy-link">Copiar</button></div>
+  </section>
+  <script>
+    document.getElementById("copy-link").addEventListener("click", function (e) {
+      if (!navigator.clipboard) return;
+      navigator.clipboard.writeText(document.getElementById("share-url").value).then(function () {
+        e.target.textContent = "¡Copiado!"; setTimeout(function () { e.target.textContent = "Copiar"; }, 1500);
+      });
+    });
+  </script>
+  {% endif %}
   {% if raffle.winning_ticket is not none %}
     <p class="notice">Esta rifa ya se sorteó. Número ganador: <strong>{{ raffle.winning_ticket }}</strong>.</p>
     <p><a class="btn block" href="/r/{{ raffle.slug }}/results">Ver ganador</a></p>
@@ -129,9 +154,7 @@
       <a class="btn secondary block" href="/r/{{ raffle.slug }}/admin">Pagos y pedidos</a>
     {% endif %}
     {% if is_owner and raffle.winning_ticket is none %}
-      <form method="post" action="/r/{{ raffle.slug }}/draw">
-        <button class="btn secondary block" type="submit">Sortear ganador</button>
-      </form>
+      <a class="btn secondary block" href="/r/{{ raffle.slug }}/draw">Sortear ganador</a>
       <p class="hint" style="margin:0">Solo participan los boletos pagados ({{ raffle.paid }}).</p>
     {% endif %}
   </div>

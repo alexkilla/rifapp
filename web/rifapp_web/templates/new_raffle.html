@@ -26,6 +26,10 @@
            value="{{ form.total_tickets or max_tickets }}" required>
     <p class="hint">Máximo {{ max_tickets }}.</p>
 
+    <label for="draw_at">Fecha y hora del sorteo</label>
+    <input id="draw_at" name="draw_at" type="datetime-local" required value="{{ form.draw_at or '' }}">
+    <p class="hint">Hora del centro de México. Se muestra en la rifa y en WhatsApp para que nadie tenga que preguntar.</p>
+
     {% include "_payment_fields.html" %}
     <p><button class="btn block" type="submit">Crear rifa</button></p>
   </form>

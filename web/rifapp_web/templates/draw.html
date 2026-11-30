@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Sortear · {{ raffle.title }}{% endblock %}
+{% block content %}
+<p><a href="/r/{{ raffle.slug }}">‹ {{ raffle.title }}</a></p>
+<h1>Sortear ganador</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<div class="card">
+  <p style="margin-top:0">Boletos pagados que participan: <strong>{{ raffle.paid }}</strong></p>
+  <p style="margin-bottom:0">El sistema elige uno al azar. El resultado es definitivo y lo ve cualquiera con el enlace.</p>
+</div>
+{% if early %}
+<p class="error">La fecha anunciada del sorteo es el {{ raffle.draw_at | local_time }}. Si sorteas antes, avisa a tus compradores.</p>
+{% endif %}
+{% if open_tickets %}
+<p class="error">Hay {{ open_tickets }} {{ 'boleto apartado' if open_tickets == 1 else 'boletos apartados' }} sin pagar
+  ({{ open_orders|length }} {{ 'pedido' if open_orders|length == 1 else 'pedidos' }}). Si sorteas ahora, no participan.
+  Si ya te pagaron, márcalos como pagados primero en <a href="/r/{{ raffle.slug }}/admin">Pagos y pedidos</a>.</p>
+{% endif %}
+{% if raffle.paid %}
+<form method="post" action="/r/{{ raffle.slug }}/draw">
+  <button class="btn block" type="submit">Sí, sortear entre {{ raffle.paid }} {{ 'boleto' if raffle.paid == 1 else 'boletos' }}</button>
+</form>
+{% elif not error %}
+<p class="notice">Todavía no hay boletos pagados, así que no se puede sortear.</p>
+{% endif %}
+<p><a class="btn secondary block" href="/r/{{ raffle.slug }}">Todavía no</a></p>
+{% endblock %}

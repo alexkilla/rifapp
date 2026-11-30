@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT,
     phone_number TEXT,
     name TEXT,
+    -- NULL: never asked · requested · approved · removed. Admins are organizers regardless.
+    organizer_status TEXT,
+    organizer_requested_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS raffles (
@@ -36,8 +39,10 @@ CREATE TABLE IF NOT EXISTS raffles (
     spei_bank TEXT NOT NULL DEFAULT '',
     spei_holder TEXT NOT NULL DEFAULT '',
     organizer_whatsapp TEXT NOT NULL DEFAULT '',  -- digits with country code, e.g. 5215512345678
+    draw_at TEXT,                   -- UTC ISO 8601: when the organizer says the draw will happen
     winning_ticket INTEGER,
-    drawn_at TEXT,
+    drawn_at TEXT,                  -- UTC ISO 8601
+    draw_entries INTEGER,           -- how many paid tickets took part in the draw
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS orders (
@@ -59,6 +64,18 @@ CREATE TABLE IF NOT EXISTS orders (
     paid_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS logins (
+    user_id TEXT NOT NULL REFERENCES users(id),
+    at TEXT NOT NULL                -- UTC ISO 8601
+);
+CREATE INDEX IF NOT EXISTS logins_at ON logins(at);
+-- Daily counts copied from Keycloak's event log, which only keeps 7 days (failed logins, say).
+CREATE TABLE IF NOT EXISTS auth_event_counts (
+    day TEXT NOT NULL,              -- YYYY-MM-DD, Mexico City
+    type TEXT NOT NULL,             -- Keycloak event type, e.g. LOGIN_ERROR
+    count INTEGER NOT NULL,
+    PRIMARY KEY (day, type)
+);
 CREATE TABLE IF NOT EXISTS tickets (
     raffle_id INTEGER NOT NULL REFERENCES raffles(id),
     number INTEGER NOT NULL,
@@ -71,6 +88,10 @@ CREATE TABLE IF NOT EXISTS tickets (
 
 # Columns added after the first version of the schema, for databases created before them.
 ADDED_COLUMNS = {
+    "users": {
+        "organizer_status": "TEXT",
+        "organizer_requested_at": "TEXT",
+    },
     "raffles": {
         "ticket_price_cents": "INTEGER NOT NULL DEFAULT 0",
         "image": "TEXT",
@@ -78,6 +99,8 @@ ADDED_COLUMNS = {
         "spei_bank": "TEXT NOT NULL DEFAULT ''",
         "spei_holder": "TEXT NOT NULL DEFAULT ''",
         "organizer_whatsapp": "TEXT NOT NULL DEFAULT ''",
+        "draw_entries": "INTEGER",
+        "draw_at": "TEXT",
     },
     "tickets": {
         "order_id": "INTEGER REFERENCES orders(id)",
@@ -117,6 +140,9 @@ class Database:
                 for name, decl in columns.items():
                     if name not in existing:
                         conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+            # People who created raffles before organizers needed approval keep creating them.
+            conn.execute("UPDATE users SET organizer_status = 'approved' WHERE organizer_status IS NULL "
+                         "AND id IN (SELECT owner_id FROM raffles)")
             conn.commit()
         finally:
             conn.close()
@@ -150,20 +176,107 @@ class Database:
                 (user_id, name, email, phone_number),
             )
 
+    def record_login(self, user_id: str) -> None:
+        with self.connect() as conn:
+            conn.execute("INSERT INTO logins (user_id, at) VALUES (?, ?)", (user_id, iso(utcnow())))
+
+    def save_auth_event_counts(self, counts: dict[tuple[str, str], int]) -> None:
+        """(day, type) -> count. Replaces those days, so re-reading the same events doesn't double them."""
+        with self.connect() as conn:
+            conn.executemany(
+                "INSERT INTO auth_event_counts (day, type, count) VALUES (?, ?, ?) "
+                "ON CONFLICT(day, type) DO UPDATE SET count = excluded.count",
+                [(day, kind, n) for (day, kind), n in counts.items()])
+
+    def site_stats(self, since: datetime, tz_offset_hours: int = -6) -> dict:
+        """Totals and per-day counts since a moment, for the site admin page.
+
+        Days are local (Mexico City has no daylight saving time since 2022, so a fixed -6 h offset).
+        """
+        self.expire_orders()
+        since_iso = iso(since)
+        shift = f"{tz_offset_hours:+d} hours"
+        day_of = lambda col: f"date({col}, '{shift}')"
+        # SQLite CURRENT_TIMESTAMP ("YYYY-MM-DD HH:MM:SS") and ISO strings both compare and parse fine.
+        queries = {
+            "signups": f"SELECT {day_of('created_at')} AS day, COUNT(*) FROM users "
+                       f"WHERE datetime(created_at) >= datetime(?) GROUP BY day",
+            "logins": f"SELECT {day_of('at')} AS day, COUNT(*) FROM logins WHERE datetime(at) >= datetime(?) GROUP BY day",
+            "active_users": f"SELECT {day_of('at')} AS day, COUNT(DISTINCT user_id) FROM logins "
+                            f"WHERE datetime(at) >= datetime(?) GROUP BY day",
+            "raffles": f"SELECT {day_of('created_at')} AS day, COUNT(*) FROM raffles "
+                       f"WHERE datetime(created_at) >= datetime(?) GROUP BY day",
+            "tickets_reserved": f"SELECT {day_of('created_at')} AS day, "
+                                f"SUM(LENGTH(numbers) - LENGTH(REPLACE(numbers, ',', '')) + 1) FROM orders "
+                                f"WHERE datetime(created_at) >= datetime(?) GROUP BY day",
+            "tickets_paid": f"SELECT {day_of('paid_at')} AS day, "
+                            f"SUM(LENGTH(numbers) - LENGTH(REPLACE(numbers, ',', '')) + 1) FROM orders "
+                            f"WHERE status = 'paid' AND datetime(paid_at) >= datetime(?) GROUP BY day",
+            "revenue_mercadopago": f"SELECT {day_of('paid_at')} AS day, SUM(amount_cents) FROM orders "
+                                   f"WHERE status = 'paid' AND method = 'mercadopago' "
+                                   f"AND datetime(paid_at) >= datetime(?) GROUP BY day",
+            "revenue_spei": f"SELECT {day_of('paid_at')} AS day, SUM(amount_cents) FROM orders "
+                            f"WHERE status = 'paid' AND COALESCE(method, 'spei') <> 'mercadopago' "
+                            f"AND datetime(paid_at) >= datetime(?) GROUP BY day",
+            "failed_logins": "SELECT day, count FROM auth_event_counts WHERE type = 'LOGIN_ERROR' AND day >= ?",
+        }
+        since_day = (since + timedelta(hours=tz_offset_hours)).date().isoformat()
+        by_day: dict[str, dict[str, int]] = {}
+        with self.connect() as conn:
+            for name, sql in queries.items():
+                arg = since_day if name == "failed_logins" else since_iso
+                for day, n in conn.execute(sql, (arg,)).fetchall():
+                    if day:
+                        by_day.setdefault(day, {})[name] = n or 0
+            totals = {
+                "users": conn.execute("SELECT COUNT(*) FROM users").fetchone()[0],
+                "raffles": conn.execute("SELECT COUNT(*) FROM raffles").fetchone()[0],
+                "organizers_waiting": conn.execute(
+                    "SELECT COUNT(*) FROM users WHERE organizer_status = 'requested'").fetchone()[0],
+            }
+        return {"by_day": by_day, "totals": totals}
+
+    def get_user(self, user_id: str) -> sqlite3.Row | None:
+        with self.connect() as conn:
+            return conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+
+    def request_organizer(self, user_id: str) -> None:
+        """Asks to become an organizer. Does nothing for someone approved or removed."""
+        with self.connect() as conn:
+            conn.execute("UPDATE users SET organizer_status = 'requested', organizer_requested_at = ? "
+                         "WHERE id = ? AND organizer_status IS NULL", (iso(utcnow()), user_id))
+
+    def set_organizer_status(self, user_id: str, status: str) -> None:
+        assert status in ("approved", "removed")
+        with self.connect() as conn:
+            conn.execute("UPDATE users SET organizer_status = ? WHERE id = ?", (status, user_id))
+
+    def organizers(self) -> list[sqlite3.Row]:
+        """Everyone who asked to organize or was approved, pending requests first."""
+        with self.connect() as conn:
+            return conn.execute(
+                "SELECT u.*, (SELECT COUNT(*) FROM raffles r WHERE r.owner_id = u.id) AS raffles FROM users u "
+                "WHERE organizer_status IS NOT NULL ORDER BY CASE organizer_status WHEN 'requested' THEN 0 "
+                "WHEN 'approved' THEN 1 ELSE 2 END, organizer_requested_at DESC, name").fetchall()
+
     def create_raffle(self, owner_id: str, title: str, description: str, prize: str,
                       ticket_price_cents: int, total_tickets: int, image: str | None = None,
                       spei_clabe: str = "", spei_bank: str = "", spei_holder: str = "",
-                      organizer_whatsapp: str = "") -> str:
+                      organizer_whatsapp: str = "", draw_at: str | None = None) -> str:
         slug = secrets.token_urlsafe(6)
         with self.connect() as conn:
             conn.execute(
                 "INSERT INTO raffles (slug, owner_id, title, description, prize, ticket_price_cents, "
-                "total_tickets, image, spei_clabe, spei_bank, spei_holder, organizer_whatsapp) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "total_tickets, image, spei_clabe, spei_bank, spei_holder, organizer_whatsapp, draw_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (slug, owner_id, title, description, prize, ticket_price_cents, total_tickets, image,
-                 spei_clabe, spei_bank, spei_holder, organizer_whatsapp),
+                 spei_clabe, spei_bank, spei_holder, organizer_whatsapp, draw_at),
             )
         return slug
+
+    def update_draw_at(self, raffle_id: int, draw_at: str) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE raffles SET draw_at = ? WHERE id = ?", (draw_at, raffle_id))
 
     def update_payment_info(self, raffle_id: int, spei_clabe: str, spei_bank: str, spei_holder: str,
                             organizer_whatsapp: str) -> None:
@@ -277,6 +390,15 @@ class Database:
                 (raffle_id, user_id),
             ).fetchall()
 
+    def tickets_of_user(self, user_id: str) -> list[sqlite3.Row]:
+        """A buyer's held and paid orders across all raffles, newest first, with their raffle."""
+        self.expire_orders()
+        with self.connect() as conn:
+            return conn.execute(
+                "SELECT o.*, r.slug, r.title, r.winning_ticket, r.draw_at FROM orders o "
+                "JOIN raffles r ON r.id = o.raffle_id WHERE o.user_id = ? AND o.status IN ('pending', 'paid') "
+                "ORDER BY o.id DESC", (user_id,)).fetchall()
+
     def set_mp_status(self, order_id: int, payment_id: str, mp_status: str) -> None:
         with self.connect() as conn:
             conn.execute("UPDATE orders SET mp_payment_id = ?, mp_status = ? WHERE id = ?",
@@ -341,9 +463,9 @@ class Database:
                 return None
             winner = secrets.choice(numbers)
             conn.execute(
-                "UPDATE raffles SET winning_ticket = ?, drawn_at = CURRENT_TIMESTAMP "
+                "UPDATE raffles SET winning_ticket = ?, drawn_at = ?, draw_entries = ? "
                 "WHERE id = ? AND winning_ticket IS NULL",
-                (winner, raffle_id),
+                (winner, iso(utcnow()), len(numbers), raffle_id),
             )
             row = conn.execute("SELECT winning_ticket FROM raffles WHERE id = ?", (raffle_id,)).fetchone()
             return row["winning_ticket"]
