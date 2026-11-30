@@ -103,7 +103,8 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         return render(request, "home.html", raffles=raffles, can_organize=can_organize(user),
                       organizer=db.get_user(user["id"]) if user else None,
                       my_tickets=db.tickets_of_user(user["id"]) if user else [],
-                      card_for_all=mercadopago is not None and settings.card_payments_for == "all")
+                      card_for_all=mercadopago is not None and settings.card_payments_for == "all",
+                      hold_text=settings.hold_text)
 
     @app.get("/organizer", response_class=HTMLResponse)
     def organizer_page(request: Request):

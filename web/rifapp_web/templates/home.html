@@ -1,81 +1,207 @@
 {% extends "base.html" %}
 {% block head %}
 <style>
-  .lead { font-size: 1.1rem; margin: .25rem 0 1rem; }
-  .sample { padding: .9rem; }
+  .eyebrow { display: inline-block; background: var(--green-soft); color: var(--green); font-weight: 700; font-size: .8rem;
+             padding: .2rem .65rem; border-radius: 1rem; margin-bottom: .6rem; }
+  .hero h1 { font-size: 1.85rem; letter-spacing: -.01em; }
+  .lead { font-size: 1.08rem; margin: .25rem 0 1rem; }
+  .ctas { display: grid; gap: .5rem; margin: 0 0 1.25rem; }
+  .ctas .hint { text-align: center; }
+
+  .sample { padding: 0; overflow: hidden; box-shadow: 0 6px 24px rgba(11, 110, 79, .12); }
+  .sample .cover { height: 4.5rem; background: linear-gradient(135deg, #0b6e4f, #13a372 60%, #f4b400);
+                   display: flex; align-items: flex-end; padding: .6rem .9rem; color: #fff; font-weight: 700; }
+  .sample .body { padding: .8rem .9rem .9rem; }
   .sample h2 { font-size: 1.05rem; margin: 0 0 .15rem; }
-  .sample .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: .35rem; margin: .6rem 0; }
-  .sample .grid span { display: flex; align-items: center; justify-content: center; height: 2.3rem; border-radius: .45rem;
-                       border: 1.5px solid var(--green); color: var(--green); font-weight: 600; }
-  .sample .grid .sel { background: var(--green); color: #fff; }
-  .sample .grid .sold { border-color: transparent; background: var(--sold); color: #9aa3a8; text-decoration: line-through; }
-  .steps { list-style: none; padding: 0; margin: 1.25rem 0; display: grid; gap: .75rem; counter-reset: s; }
+  .bar { height: .45rem; background: var(--sold); border-radius: 1rem; overflow: hidden; margin: .55rem 0 .2rem; }
+  .bar i { display: block; height: 100%; background: var(--green); border-radius: 1rem; }
+  .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: .35rem; margin: .6rem 0; }
+  .grid span { display: flex; align-items: center; justify-content: center; height: 2.3rem; border-radius: .45rem;
+               border: 1.5px solid var(--green); color: var(--green); font-weight: 600; }
+  .grid .sel { background: var(--green); color: #fff; }
+  .grid .sold { border-color: transparent; background: var(--sold); color: #9aa3a8; text-decoration: line-through; }
+  .sample .total { display: flex; justify-content: space-between; align-items: center; }
+
+  .trust { list-style: none; padding: 0; margin: 0 0 1.5rem; display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+  .trust li { background: #f7f9f8; border-radius: .7rem; padding: .6rem .5rem; text-align: center; font-size: .82rem; line-height: 1.25; }
+  .trust b { display: block; font-size: 1.25rem; margin-bottom: .15rem; }
+
+  h2.section { font-size: 1.2rem; margin: 1.75rem 0 .35rem; }
+  h2.section + .muted { margin: 0 0 .75rem; }
+  .steps { list-style: none; padding: 0; margin: .75rem 0 1rem; display: grid; gap: .75rem; counter-reset: s; }
   .steps li { display: grid; grid-template-columns: 2rem 1fr; gap: .6rem; align-items: start; }
   .steps li::before { counter-increment: s; content: counter(s); display: grid; place-items: center; width: 2rem; height: 2rem;
                       border-radius: 50%; background: var(--green); color: #fff; font-weight: 700; }
+  .steps.buyer li::before { background: var(--gold); color: #3d2e00; }
   .steps strong { display: block; }
-  .pays { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0 1.25rem; }
+  .pays { display: flex; flex-wrap: wrap; gap: .4rem; margin: .4rem 0 1rem; }
   .pays span { background: var(--green-soft); color: var(--green); border-radius: 1rem; padding: .2rem .7rem; font-weight: 600; font-size: .9rem; }
-  h2.section { font-size: 1.15rem; margin: 1.5rem 0 .5rem; }
+  .band { background: var(--green); color: #fff; border-radius: .9rem; padding: 1.1rem 1rem; margin: 1.75rem 0 1rem; text-align: center; }
+  .band h2 { margin: 0 0 .3rem; font-size: 1.15rem; }
+  .band p { margin: 0 0 .9rem; opacity: .9; }
+  .band .btn { background: #fff; color: var(--green); }
+
+  .hello { font-size: 1.45rem; margin: 0 0 .15rem; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; margin: 1.5rem 0 .6rem; }
+  .row h2 { font-size: 1.2rem; margin: 0; }
+  .row a { font-weight: 600; text-decoration: none; white-space: nowrap; }
+  .raffle h3 { font-size: 1.05rem; margin: 0; }
+  .raffle h3 a { color: inherit; text-decoration: none; }
+  .raffle .meta { display: flex; justify-content: space-between; font-size: .85rem; }
+  .raffle .actions { display: flex; gap: .5rem; margin-top: .7rem; }
+  .raffle .actions .btn { flex: 1; padding: .55rem .8rem; font-size: .92rem; }
   .ticket { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem; text-decoration: none; color: inherit; }
   .pill { font-size: .8rem; font-weight: 600; padding: .1rem .5rem; border-radius: 1rem; white-space: nowrap; align-self: center; }
   .pill.paid { background: var(--green-soft); color: var(--green); }
   .pill.pending { background: #fff6d6; color: #7a5a00; }
+  .pill.done { background: #eef0f2; color: #4a5560; }
+  .empty { text-align: center; padding: 1.4rem 1rem; }
+  .empty .grid { max-width: 13rem; margin: 0 auto .9rem; }
+  .empty .grid span { height: 1.9rem; font-size: .85rem; }
+  .empty h3 { margin: 0 0 .3rem; font-size: 1.15rem; }
+  .empty p { margin: 0 0 1rem; }
+  .needs { text-align: left; background: #f7f9f8; border-radius: .7rem; padding: .7rem .9rem; margin: 1rem 0 0; font-size: .9rem; }
+  .needs ul { margin: .3rem 0 0; padding-left: 1.1rem; }
+  .soft { border-style: dashed; }
 </style>
 {% endblock %}
 {% block content %}
   {% if user %}
-    {% if my_tickets %}
-      <h2 class="section" style="margin-top:0">Mis boletos</h2>
+    {% set first_name = (user.name or '').split(' ')[0] %}
+    <h1 class="hello">Hola{% if first_name %}, {{ first_name }}{% endif %}</h1>
+    <p class="muted" style="margin:0">
+      {% if can_organize %}Aquí ves tus rifas y los boletos que has comprado.{% else %}Aquí ves los boletos que has comprado.{% endif %}
+    </p>
+
+    {% macro tickets_section() %}
+      <div class="row"><h2 id="boletos">Mis boletos</h2></div>
       {% for t in my_tickets %}
         <a class="card ticket" href="{{ '/r/' ~ t.slug ~ '/results' if t.winning_ticket is not none else '/o/' ~ t.code }}">
           <span><strong>{{ t.title }}</strong><br>
             <span class="muted">{{ 'Boleto' if ',' not in t.numbers else 'Boletos' }} {{ t.numbers.replace(',', ', ') }}
             {% if t.winning_ticket is not none %}· Ya se sorteó{% elif t.draw_at %}· Sorteo el {{ t.draw_at | local_time }}{% endif %}</span></span>
-          {% if t.status == 'paid' %}<span class="pill paid">Pagado</span>
+          {% if t.winning_ticket is not none %}<span class="pill done">Ver resultado ›</span>
+          {% elif t.status == 'paid' %}<span class="pill paid">Pagado</span>
           {% else %}<span class="pill pending">Falta pagar ›</span>{% endif %}
         </a>
-      {% endfor %}
-    {% endif %}
-
-    <h2 class="section">Mis rifas</h2>
-    {% if can_organize %}
-      {% for r in raffles %}
-        <div class="card"><a href="/r/{{ r.slug }}">{{ r.title }}</a>
-          <div class="muted">{{ r.sold }} de {{ r.total_tickets }} boletos vendidos</div></div>
       {% else %}
-        <p class="muted">Todavía no has creado rifas.</p>
+        <div class="card soft">
+          <strong>Todavía no tienes boletos</strong>
+          <p class="muted" style="margin:.25rem 0 0">Cuando compres uno desde el enlace de una rifa, aquí vas a ver tus números,
+            si falta pagar y el resultado del sorteo.</p>
+        </div>
       {% endfor %}
-      <p><a class="btn" href="/raffles/new">Crear una rifa</a></p>
-    {% elif organizer and organizer.organizer_status == 'requested' %}
-      <p class="notice">Tu solicitud para organizar rifas está en revisión. Te avisamos aquí cuando esté lista.</p>
+    {% endmacro %}
+
+    {% if can_organize %}
+      <div class="row"><h2>Mis rifas</h2>{% if raffles %}<a href="/raffles/new">+ Nueva rifa</a>{% endif %}</div>
+      {% for r in raffles %}
+        {% set pct = (100 * r.sold / r.total_tickets) | round | int if r.total_tickets else 0 %}
+        <div class="card raffle">
+          <h3><a href="/r/{{ r.slug }}">{{ r.title }}</a></h3>
+          <div class="bar" role="progressbar" aria-valuenow="{{ r.sold }}" aria-valuemin="0" aria-valuemax="{{ r.total_tickets }}"
+               aria-label="Boletos vendidos"><i style="width: {{ pct }}%"></i></div>
+          <div class="meta muted">
+            <span>{{ r.sold }} de {{ r.total_tickets }} boletos vendidos</span><span>{{ r.paid }} pagados</span>
+          </div>
+          <div class="muted" style="font-size:.85rem;margin-top:.2rem">
+            {% if r.winning_ticket is not none %}Ya se sorteó · ganó el {{ r.winning_ticket }}
+            {% elif r.draw_at %}Sorteo el {{ r.draw_at | local_time }}{% endif %}
+          </div>
+          <div class="actions">
+            <a class="btn secondary" href="/r/{{ r.slug }}">Ver rifa</a>
+            <a class="btn" href="/r/{{ r.slug }}/admin">Administrar</a>
+          </div>
+        </div>
+      {% else %}
+        <div class="card empty">
+          <div class="grid" aria-hidden="true">
+            <span>1</span><span class="sel">2</span><span>3</span><span>4</span><span class="sel">5</span>
+          </div>
+          <h3>Crea tu primera rifa</h3>
+          <p class="muted">Toma unos minutos. Al terminar te damos el enlace para compartir por WhatsApp.</p>
+          <a class="btn block" href="/raffles/new">Crear una rifa</a>
+          <div class="needs"><strong>Ten a la mano:</strong>
+            <ul>
+              <li>Una foto del premio (opcional)</li>
+              <li>Precio por boleto y cuántos boletos (hasta 100)</li>
+              <li>Tu CLABE para recibir transferencias SPEI</li>
+              <li>Tu WhatsApp y la fecha del sorteo</li>
+            </ul>
+          </div>
+        </div>
+      {% endfor %}
+      {{ tickets_section() }}
     {% else %}
-      <p class="muted">Para crear tu propia rifa, pide acceso como organizador.</p>
-      <p><a class="btn secondary" href="/organizer">Quiero organizar una rifa</a></p>
+      {{ tickets_section() }}
+      <div class="row"><h2>Organizar una rifa</h2></div>
+      {% if organizer and organizer.organizer_status == 'requested' %}
+        <p class="notice">Tu solicitud para organizar rifas está en revisión. Te avisamos aquí cuando esté lista.</p>
+      {% else %}
+        <div class="card">
+          <p style="margin-top:0">¿Quieres rifar algo? Revisamos a cada organizador antes de su primera rifa, para cuidar a
+            quien compra boletos. Pedir acceso es gratis.</p>
+          <a class="btn secondary block" href="/organizer">Quiero organizar una rifa</a>
+        </div>
+      {% endif %}
     {% endif %}
   {% else %}
-    <h1>Rifas por WhatsApp, sin libreta</h1>
-    <p class="lead">Crea tu rifa, comparte el enlace y cada quien elige su número y paga desde su celular.</p>
+    <section class="hero">
+      <span class="eyebrow">Rifas en México, desde el celular</span>
+      <h1>Rifas por WhatsApp, sin libreta</h1>
+      <p class="lead">Crea tu rifa, comparte el enlace y cada quien elige su número y paga desde su celular.
+        Tú ves quién ya pagó, y el sorteo es a la vista de todos.</p>
+      <div class="ctas">
+        <a class="btn block" href="/login?next=/organizer">Quiero organizar una rifa</a>
+        <a class="btn secondary block" href="/login?next=/%23boletos">Ya compré, ver mis boletos</a>
+        <p class="hint">Entras con tu cuenta de Google. No hay que instalar nada.</p>
+      </div>
+    </section>
 
     <div class="card sample" aria-label="Ejemplo de rifa">
-      <h2>Ejemplo: Rifa de una bicicleta</h2>
-      <div class="muted">Boleto $50 MXN · Sorteo el domingo a las 8 p.m.</div>
-      <div class="grid" aria-hidden="true">
-        <span>1</span><span class="sold">2</span><span>3</span><span class="sel">4</span><span>5</span>
-        <span class="sold">6</span><span class="sel">7</span><span>8</span><span class="sold">9</span><span>10</span>
+      <div class="cover">Ejemplo</div>
+      <div class="body">
+        <h2>Rifa de una bicicleta</h2>
+        <div class="muted">Boleto $50 MXN · Sorteo el domingo a las 8 p.m.</div>
+        <div class="bar" aria-hidden="true"><i style="width: 40%"></i></div>
+        <div class="muted" style="font-size:.85rem">4 de 10 boletos vendidos</div>
+        <div class="grid" aria-hidden="true">
+          <span>1</span><span class="sold">2</span><span>3</span><span class="sel">4</span><span>5</span>
+          <span class="sold">6</span><span class="sel">7</span><span>8</span><span class="sold">9</span><span>10</span>
+        </div>
+        <div class="total"><span class="muted">2 boletos: 4, 7</span><strong>$100 MXN</strong></div>
       </div>
-      <div class="muted">2 boletos: 4, 7 · <strong>$100 MXN</strong></div>
     </div>
 
+    <ul class="trust">
+      <li><b>📱</b>Sin app: todo por WhatsApp</li>
+      <li><b>⏳</b>Números apartados {{ hold_text }}</li>
+      <li><b>🎉</b>Ganador a la vista de todos</li>
+    </ul>
+
+    <h2 class="section">Si organizas la rifa</h2>
     <ol class="steps">
       <li><span><strong>Crea tu rifa</strong>Foto, premio, precio, hasta 100 boletos y la fecha del sorteo.</span></li>
       <li><span><strong>Compártela por WhatsApp</strong>El enlace se ve con foto y cuántos boletos quedan.</span></li>
-      <li><span><strong>Cobra y sortea</strong>Te apartamos los números 48 horas mientras te pagan. El sorteo elige entre los boletos pagados y todos ven al ganador.</span></li>
+      <li><span><strong>Cobra y sortea</strong>Te apartamos los números {{ hold_text }} mientras te pagan. El sorteo elige entre
+        los boletos pagados y todos ven al ganador.</span></li>
+    </ol>
+    <p class="hint">Revisamos a cada organizador antes de su primera rifa, para cuidar a quien compra boletos.</p>
+
+    <h2 class="section">Si compras un boleto</h2>
+    <ol class="steps buyer">
+      <li><span><strong>Abre el enlace que te mandaron</strong>Ves el premio, el precio y qué números quedan.</span></li>
+      <li><span><strong>Elige tus números y paga</strong>Te los guardamos {{ hold_text }} mientras pagas.</span></li>
+      <li><span><strong>Revisa el resultado</strong>Tus boletos quedan guardados en Rifapp, y ahí ves si ganaste.</span></li>
     </ol>
     <p style="margin-bottom:.25rem"><strong>Formas de pago</strong></p>
     <div class="pays"><span>Transferencia SPEI</span>{% if card_for_all %}<span>Tarjeta</span><span>OXXO</span>{% endif %}</div>
 
-    <p><a class="btn block" href="/login?next=/raffles/new">Crear mi rifa con Google</a></p>
-    <p class="hint">¿Compraste un boleto? Abre el enlace que te mandaron por WhatsApp, o <a href="/login?next=/">ingresa</a> para ver tus boletos.</p>
+    <div class="band">
+      <h2>¿Tienes algo que rifar?</h2>
+      <p>Pide acceso como organizador y crea tu primera rifa hoy.</p>
+      <a class="btn block" href="/login?next=/organizer">Quiero organizar una rifa</a>
+    </div>
+    <p class="hint" style="text-align:center">¿Compraste un boleto? <a href="/login?next=/%23boletos">Ingresa</a> para ver tus números.</p>
   {% endif %}
 {% endblock %}
