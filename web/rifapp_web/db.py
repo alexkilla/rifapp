@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS raffles (
     spei_bank TEXT NOT NULL DEFAULT '',
     spei_holder TEXT NOT NULL DEFAULT '',
     organizer_whatsapp TEXT NOT NULL DEFAULT '',  -- digits with country code, e.g. 5215512345678
+    draw_at TEXT,                   -- UTC ISO 8601: when the organizer says the draw will happen
     winning_ticket INTEGER,
     drawn_at TEXT,                  -- UTC ISO 8601
     draw_entries INTEGER,           -- how many paid tickets took part in the draw
@@ -87,6 +88,7 @@ ADDED_COLUMNS = {
         "spei_holder": "TEXT NOT NULL DEFAULT ''",
         "organizer_whatsapp": "TEXT NOT NULL DEFAULT ''",
         "draw_entries": "INTEGER",
+        "draw_at": "TEXT",
     },
     "tickets": {
         "order_id": "INTEGER REFERENCES orders(id)",
@@ -188,17 +190,21 @@ class Database:
     def create_raffle(self, owner_id: str, title: str, description: str, prize: str,
                       ticket_price_cents: int, total_tickets: int, image: str | None = None,
                       spei_clabe: str = "", spei_bank: str = "", spei_holder: str = "",
-                      organizer_whatsapp: str = "") -> str:
+                      organizer_whatsapp: str = "", draw_at: str | None = None) -> str:
         slug = secrets.token_urlsafe(6)
         with self.connect() as conn:
             conn.execute(
                 "INSERT INTO raffles (slug, owner_id, title, description, prize, ticket_price_cents, "
-                "total_tickets, image, spei_clabe, spei_bank, spei_holder, organizer_whatsapp) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "total_tickets, image, spei_clabe, spei_bank, spei_holder, organizer_whatsapp, draw_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (slug, owner_id, title, description, prize, ticket_price_cents, total_tickets, image,
-                 spei_clabe, spei_bank, spei_holder, organizer_whatsapp),
+                 spei_clabe, spei_bank, spei_holder, organizer_whatsapp, draw_at),
             )
         return slug
+
+    def update_draw_at(self, raffle_id: int, draw_at: str) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE raffles SET draw_at = ? WHERE id = ?", (draw_at, raffle_id))
 
     def update_payment_info(self, raffle_id: int, spei_clabe: str, spei_bank: str, spei_holder: str,
                             organizer_whatsapp: str) -> None:
@@ -311,6 +317,15 @@ class Database:
                 "ORDER BY id",
                 (raffle_id, user_id),
             ).fetchall()
+
+    def tickets_of_user(self, user_id: str) -> list[sqlite3.Row]:
+        """A buyer's held and paid orders across all raffles, newest first, with their raffle."""
+        self.expire_orders()
+        with self.connect() as conn:
+            return conn.execute(
+                "SELECT o.*, r.slug, r.title, r.winning_ticket, r.draw_at FROM orders o "
+                "JOIN raffles r ON r.id = o.raffle_id WHERE o.user_id = ? AND o.status IN ('pending', 'paid') "
+                "ORDER BY o.id DESC", (user_id,)).fetchall()
 
     def set_mp_status(self, order_id: int, payment_id: str, mp_status: str) -> None:
         with self.connect() as conn:

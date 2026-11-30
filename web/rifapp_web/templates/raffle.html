@@ -30,6 +30,8 @@
     .facts div { background: var(--green-soft); border-radius: .6rem; padding: .6rem .75rem; }
     .facts dt { font-size: .8rem; color: var(--muted); }
     .facts dd { margin: 0; font-size: 1.25rem; font-weight: 700; }
+  .facts .when { grid-column: 1 / -1; }
+  .facts .when dd { font-size: 1.05rem; }
     .progress { height: .4rem; background: var(--sold); border-radius: 1rem; margin-top: .75rem; overflow: hidden; }
     .progress span { display: block; height: 100%; background: var(--green); }
     h2 { font-size: 1.15rem; margin: 1.25rem 0 .25rem; }
@@ -75,6 +77,9 @@
       <dl class="facts">
         <div><dt>Precio por boleto</dt><dd>{{ raffle.ticket_price_cents | mxn }} <small>MXN</small></dd></div>
         <div><dt>Boletos</dt><dd>{{ raffle.total_tickets }}</dd></div>
+        {% if raffle.draw_at and raffle.winning_ticket is none %}
+        <div class="when"><dt>Sorteo</dt><dd>{{ raffle.draw_at | local_time }}</dd></div>
+        {% endif %}
       </dl>
       <div class="progress" aria-hidden="true"><span style="width: {{ (raffle.sold * 100 / raffle.total_tickets) | round(1) }}%"></span></div>
       <p class="muted" style="margin:.4rem 0 0">

@@ -18,7 +18,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from .auth import build_router, current_user, login_redirect
 from .config import Settings, load_settings
-from .db import MAX_TICKETS, Database, numbers_of, utcnow
+from .db import MAX_TICKETS, Database, iso, numbers_of, utcnow
 from .media import DEFAULT_PICTURE, InvalidImage, is_saved_picture, preview_name, save_raffle_picture
 from .payments import (MercadoPago, PaymentError, clean_clabe, clean_whatsapp, payment_covers,
                        valid_webhook_signature)
@@ -94,7 +94,9 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         user = current_user(request)
         raffles = db.raffles_owned_by(user["id"]) if user else []
         return render(request, "home.html", raffles=raffles, can_organize=can_organize(user),
-                      organizer=db.get_user(user["id"]) if user else None)
+                      organizer=db.get_user(user["id"]) if user else None,
+                      my_tickets=db.tickets_of_user(user["id"]) if user else [],
+                      card_for_all=mercadopago is not None and settings.card_payments_for == "all")
 
     @app.get("/organizer", response_class=HTMLResponse)
     def organizer_page(request: Request):
@@ -133,7 +135,7 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
                             prize: str = Form(""), picture: UploadFile | None = File(None),
                             picture_saved: str = Form(""),
                             spei_clabe: str = Form(""), spei_bank: str = Form(""), spei_holder: str = Form(""),
-                            organizer_whatsapp: str = Form("")):
+                            organizer_whatsapp: str = Form(""), draw_at: str = Form("")):
         user = current_user(request)
         if not user:
             return login_redirect(request, "/raffles/new")
@@ -141,7 +143,7 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
             return RedirectResponse("/organizer", status_code=303)
         form = {"title": title, "total_tickets": total_tickets, "ticket_price": ticket_price,
                 "description": description, "prize": prize, "spei_clabe": spei_clabe, "spei_bank": spei_bank,
-                "spei_holder": spei_holder, "organizer_whatsapp": organizer_whatsapp}
+                "spei_holder": spei_holder, "organizer_whatsapp": organizer_whatsapp, "draw_at": draw_at}
 
         # The picture is optional. Save it first, so a mistake elsewhere in the form doesn't make the
         # organizer pick it again (browsers can't refill a file field): the re-shown form carries its name.
@@ -165,12 +167,15 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         price_cents = parse_mxn(ticket_price)
         if price_cents is None:
             return form_error(request, form, "Escribe el precio del boleto en pesos, por ejemplo 50.")
+        draw_at_utc, problem = parse_draw_at(draw_at)
+        if problem:
+            return form_error(request, form, problem)
         payment_info, problem = clean_payment_info(spei_clabe, spei_bank, spei_holder, organizer_whatsapp,
                                                    needs_clabe=not card_payments_for(user["id"]))
         if problem:
             return form_error(request, form, problem)
         slug = db.create_raffle(user["id"], title.strip(), description.strip(), prize.strip(),
-                                price_cents, tickets, image, **payment_info)
+                                price_cents, tickets, image, draw_at=draw_at_utc, **payment_info)
         return RedirectResponse(f"/r/{slug}?lista=1", status_code=303)
 
     def ticket_grid(raffle, user, selected: set[int] = frozenset()):
@@ -417,7 +422,8 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
 
     def render_draw(request: Request, raffle, error: str | None = None, status_code: int = 200):
         open_orders = [o for o in db.orders_of_raffle(raffle["id"]) if o["status"] == "pending"]
-        return render(request, "draw.html", raffle=raffle, error=error, open_orders=open_orders,
+        early = bool(raffle["draw_at"]) and datetime.fromisoformat(raffle["draw_at"]) > utcnow()
+        return render(request, "draw.html", raffle=raffle, error=error, open_orders=open_orders, early=early,
                       open_tickets=sum(len(numbers_of(o)) for o in open_orders), status_code=status_code)
 
     @app.get("/r/{slug}/draw", response_class=HTMLResponse)
@@ -429,6 +435,17 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         if raffle["winning_ticket"] is not None:
             return RedirectResponse(f"/r/{slug}/results", status_code=303)
         return render_draw(request, raffle)
+
+    @app.post("/r/{slug}/admin/draw-date")
+    def save_draw_date(request: Request, slug: str, draw_at: str = Form("")):
+        if not current_user(request):
+            return login_redirect(request, f"/r/{slug}/admin")
+        raffle = owned_raffle(request, slug)
+        value, problem = parse_draw_at(draw_at)
+        if problem:
+            return render_admin(request, raffle, error=problem, status_code=400)
+        db.update_draw_at(raffle["id"], value)
+        return RedirectResponse(f"/r/{slug}/admin?saved=1", status_code=303)
 
     @app.post("/r/{slug}/draw")
     def draw(request: Request, slug: str):
@@ -450,7 +467,20 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         winner = None
         if raffle["winning_ticket"] is not None:
             winner = db.winner_of(raffle["id"], raffle["winning_ticket"])
-        return render(request, "results.html", raffle=raffle, winner=winner)
+        user = current_user(request)
+        results_url = f"{settings.app_url}/r/{slug}/results"
+        if winner:
+            summary = f"Boleto ganador: {raffle['winning_ticket']}. Ganador: {public_name(winner)}."
+            share_text = f"🏆 {raffle['title']}\n{summary}\nMíralo aquí 👉 {results_url}"
+        else:
+            summary = "Todavía no se sortea." + (f" Sorteo el {local_time(raffle['draw_at'])}." if raffle["draw_at"] else "")
+            share_text = f"🎟️ {raffle['title']}\n{summary}\n{results_url}"
+        return render(request, "results.html", raffle=raffle, winner=winner,
+                      i_won=bool(user and winner and winner["id"] == user["id"]),
+                      og_description=summary, results_url=results_url,
+                      whatsapp_url="https://wa.me/?text=" + quote(share_text),
+                      og_image=(f"{settings.app_url}/media/{preview_name(raffle['image'])}" if raffle["image"]
+                                else f"{settings.app_url}{DEFAULT_PICTURE}"))
 
     # Site admin
 
@@ -508,6 +538,8 @@ def preview_description(raffle, available: int) -> str:
         status = "Boletos agotados."
     else:
         status = f"Quedan {available} de {raffle['total_tickets']} boletos."
+        if raffle["draw_at"]:
+            status += f" Sorteo el {local_time(raffle['draw_at'])}."
     detail = raffle["prize"] or raffle["description"]
     text = f"Boleto {mxn(raffle['ticket_price_cents'])} MXN. {status}"
     if detail:
@@ -535,6 +567,28 @@ def clean_payment_info(spei_clabe: str, spei_bank: str, spei_holder: str,
         return {}, "Escribe el nombre del titular de la cuenta para la transferencia."
     return {"spei_clabe": clabe, "spei_bank": spei_bank.strip()[:60], "spei_holder": spei_holder.strip()[:120],
             "organizer_whatsapp": whatsapp}, None
+
+
+def parse_draw_at(value: str) -> tuple[str | None, str | None]:
+    """A datetime-local value ("2026-12-14T20:00", Mexico City time) -> (UTC ISO, None), or (None, error)."""
+    if not value.strip():
+        return None, "Elige la fecha y hora del sorteo."
+    try:
+        moment = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None, "Elige la fecha y hora del sorteo."
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=MEXICO_CITY)
+    if moment <= utcnow():
+        return None, "La fecha del sorteo ya pasó. Elige una fecha futura."
+    return iso(moment), None
+
+
+def local_input(value: str | None) -> str:
+    """UTC ISO -> "2026-12-14T20:00" in Mexico City time, for a datetime-local field."""
+    if not value:
+        return ""
+    return datetime.fromisoformat(value).astimezone(MEXICO_CITY).strftime("%Y-%m-%dT%H:%M")
 
 
 SPANISH_DAYS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
@@ -583,3 +637,4 @@ TEMPLATES.env.filters["public_name"] = public_name
 TEMPLATES.env.filters["mxn"] = mxn
 TEMPLATES.env.filters["local_time"] = local_time
 TEMPLATES.env.filters["clabe"] = group_clabe
+TEMPLATES.env.filters["local_input"] = local_input

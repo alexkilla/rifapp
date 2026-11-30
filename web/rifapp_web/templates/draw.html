@@ -8,6 +8,9 @@
   <p style="margin-top:0">Boletos pagados que participan: <strong>{{ raffle.paid }}</strong></p>
   <p style="margin-bottom:0">El sistema elige uno al azar. El resultado es definitivo y lo ve cualquiera con el enlace.</p>
 </div>
+{% if early %}
+<p class="error">La fecha anunciada del sorteo es el {{ raffle.draw_at | local_time }}. Si sorteas antes, avisa a tus compradores.</p>
+{% endif %}
 {% if open_tickets %}
 <p class="error">Hay {{ open_tickets }} {{ 'boleto apartado' if open_tickets == 1 else 'boletos apartados' }} sin pagar
   ({{ open_orders|length }} {{ 'pedido' if open_orders|length == 1 else 'pedidos' }}). Si sorteas ahora, no participan.

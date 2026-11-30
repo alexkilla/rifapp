@@ -11,7 +11,8 @@ from rifapp_web.main import create_app, mxn, parse_mxn, public_name
 
 SECRET = "test-secret"
 VALID_CLABE = "002010077777777771"
-PAYMENT_FIELDS = {"spei_clabe": VALID_CLABE, "spei_holder": "Ana María López", "organizer_whatsapp": "5512345678"}
+PAYMENT_FIELDS = {"spei_clabe": VALID_CLABE, "spei_holder": "Ana María López", "organizer_whatsapp": "5512345678",
+                  "draw_at": "2099-12-14T20:00"}
 
 
 @pytest.fixture
@@ -130,7 +131,7 @@ def test_create_pick_reserve_pay_draw_results(client, settings):
     results = client.get(f"/r/{slug}/results")
     winning = db.get_raffle(slug)["winning_ticket"]
     assert winning in (3, 7)
-    assert f"Boleto ganador: <strong>{winning}</strong>" in results.text
+    assert f'class="ball">{winning}<' in results.text
     assert "Ana M." in results.text
     assert "ana@example.com" not in results.text
     assert "entre 2 boletos pagados" in results.text
@@ -238,7 +239,7 @@ def test_picture_is_optional_and_form_keeps_values_on_error(client, settings):
 def test_a_raffle_needs_a_way_to_get_paid(client, settings):
     from rifapp_web.db import Database
     Database(settings.database_path).upsert_user(signed_in(client)["id"], "Ana")
-    base = {"title": "Rifa", "total_tickets": "10", "ticket_price": "50"}
+    base = {"title": "Rifa", "total_tickets": "10", "ticket_price": "50", "draw_at": "2099-12-14T20:00"}
     # No Mercado Pago here, so SPEI is the only way to pay: the CLABE is required.
     no_clabe = client.post("/raffles", data={**base, "organizer_whatsapp": "5512345678"})
     assert no_clabe.status_code == 400 and "Pon tu CLABE" in no_clabe.text
@@ -289,3 +290,65 @@ def test_people_who_already_had_raffles_stay_organizers(settings):
     assert db.get_user("old")["organizer_status"] is None
     Database(settings.database_path)  # next start
     assert db.get_user("old")["organizer_status"] == "approved"
+
+
+def test_draw_date_is_required_and_shown(client, settings):
+    from rifapp_web.db import Database
+    db = Database(settings.database_path)
+    db.upsert_user(signed_in(client)["id"], "Ana", "ana@example.com")
+    base = {"title": "Rifa", "total_tickets": "10", "ticket_price": "50", **PAYMENT_FIELDS}
+    missing = client.post("/raffles", data={**base, "draw_at": ""})
+    assert missing.status_code == 400 and "Elige la fecha y hora del sorteo" in missing.text
+    past = client.post("/raffles", data={**base, "draw_at": "2020-01-01T20:00"})
+    assert past.status_code == 400 and "ya pasó" in past.text
+
+    slug = make_raffle(client)
+    raffle = db.get_raffle(slug)
+    assert raffle["draw_at"] == "2099-12-15T02:00:00+00:00"  # 8 p.m. in Mexico City
+    page = client.get(f"/r/{slug}").text
+    assert "lunes 14 de diciembre, 8:00 p.m." in page  # shown on the page and in the WhatsApp preview
+    assert page.count("Sorteo el lunes 14 de diciembre") == 2
+
+    admin = client.get(f"/r/{slug}/admin").text
+    assert 'value="2099-12-14T20:00"' in admin
+    assert client.post(f"/r/{slug}/admin/draw-date", data={"draw_at": "2099-12-20T18:30"}).status_code == 303
+    assert "6:30 p.m." in client.get(f"/r/{slug}").text
+    assert "Si sorteas antes" in client.get(f"/r/{slug}/draw").text
+
+
+def test_my_tickets_and_results_page(client, settings):
+    from rifapp_web.db import Database
+    db = Database(settings.database_path)
+    db.upsert_user("owner", "Ana María", "ana@example.com")
+    slug = db.create_raffle("owner", "Rifa de la moto", "", "Moto", 5000, 10, draw_at="2099-12-15T02:00:00+00:00")
+    buyer = signed_in(client, "buyer", "Luis Pérez", "luis@example.com")
+    db.upsert_user(buyer["id"], buyer["name"], buyer["email"])
+    code = client.post(f"/r/{slug}/buy", data={"n": "5"}).headers["location"].rsplit("/", 1)[1]
+
+    home = client.get("/").text
+    assert "Mis boletos" in home and "Rifa de la moto" in home and f'href="/o/{code}"' in home
+    assert "Falta pagar" in home and "Sorteo el lunes 14 de diciembre" in home
+
+    pending = client.get(f"/r/{slug}/results").text
+    assert "todavía no se ha sorteado" in pending and "lunes 14 de diciembre" in pending
+
+    signed_in(client, "owner", "Ana María")
+    client.post(f"/o/{code}/paid")
+    client.post(f"/r/{slug}/draw")
+
+    signed_in(client, "buyer", "Luis Pérez", "luis@example.com")
+    results = client.get(f"/r/{slug}/results").text
+    assert "¡Ganaste!" in results and 'class="ball">5<' in results
+    assert 'property="og:title" content="Resultado: Rifa de la moto"' in results
+    assert "Boleto ganador: 5. Ganador: Luis P." in results
+    assert "wa.me/?text=" in results
+    assert f'href="/r/{slug}/results"' in client.get("/").text
+
+    signed_in(client, "other", "Otro")
+    assert "¡Ganaste!" not in client.get(f"/r/{slug}/results").text
+
+
+def test_home_page_for_newcomers(client):
+    page = client.get("/").text
+    assert "Crear mi rifa con Google" in page and "Compártela por WhatsApp" in page
+    assert "Transferencia SPEI" in page and "OXXO" not in page  # card only on admin raffles by default

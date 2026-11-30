@@ -1,22 +1,81 @@
 {% extends "base.html" %}
+{% block head %}
+<style>
+  .lead { font-size: 1.1rem; margin: .25rem 0 1rem; }
+  .sample { padding: .9rem; }
+  .sample h2 { font-size: 1.05rem; margin: 0 0 .15rem; }
+  .sample .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: .35rem; margin: .6rem 0; }
+  .sample .grid span { display: flex; align-items: center; justify-content: center; height: 2.3rem; border-radius: .45rem;
+                       border: 1.5px solid var(--green); color: var(--green); font-weight: 600; }
+  .sample .grid .sel { background: var(--green); color: #fff; }
+  .sample .grid .sold { border-color: transparent; background: var(--sold); color: #9aa3a8; text-decoration: line-through; }
+  .steps { list-style: none; padding: 0; margin: 1.25rem 0; display: grid; gap: .75rem; counter-reset: s; }
+  .steps li { display: grid; grid-template-columns: 2rem 1fr; gap: .6rem; align-items: start; }
+  .steps li::before { counter-increment: s; content: counter(s); display: grid; place-items: center; width: 2rem; height: 2rem;
+                      border-radius: 50%; background: var(--green); color: #fff; font-weight: 700; }
+  .steps strong { display: block; }
+  .pays { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0 1.25rem; }
+  .pays span { background: var(--green-soft); color: var(--green); border-radius: 1rem; padding: .2rem .7rem; font-weight: 600; font-size: .9rem; }
+  h2.section { font-size: 1.15rem; margin: 1.5rem 0 .5rem; }
+  .ticket { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem; text-decoration: none; color: inherit; }
+  .pill { font-size: .8rem; font-weight: 600; padding: .1rem .5rem; border-radius: 1rem; white-space: nowrap; align-self: center; }
+  .pill.paid { background: var(--green-soft); color: var(--green); }
+  .pill.pending { background: #fff6d6; color: #7a5a00; }
+</style>
+{% endblock %}
 {% block content %}
-  <h1>Rifas</h1>
   {% if user %}
+    {% if my_tickets %}
+      <h2 class="section" style="margin-top:0">Mis boletos</h2>
+      {% for t in my_tickets %}
+        <a class="card ticket" href="{{ '/r/' ~ t.slug ~ '/results' if t.winning_ticket is not none else '/o/' ~ t.code }}">
+          <span><strong>{{ t.title }}</strong><br>
+            <span class="muted">{{ 'Boleto' if ',' not in t.numbers else 'Boletos' }} {{ t.numbers.replace(',', ', ') }}
+            {% if t.winning_ticket is not none %}· Ya se sorteó{% elif t.draw_at %}· Sorteo el {{ t.draw_at | local_time }}{% endif %}</span></span>
+          {% if t.status == 'paid' %}<span class="pill paid">Pagado</span>
+          {% else %}<span class="pill pending">Falta pagar ›</span>{% endif %}
+        </a>
+      {% endfor %}
+    {% endif %}
+
+    <h2 class="section">Mis rifas</h2>
     {% if can_organize %}
-      <p><a class="btn" href="/raffles/new">Crear una rifa</a></p>
       {% for r in raffles %}
         <div class="card"><a href="/r/{{ r.slug }}">{{ r.title }}</a>
           <div class="muted">{{ r.sold }} de {{ r.total_tickets }} boletos vendidos</div></div>
       {% else %}
         <p class="muted">Todavía no has creado rifas.</p>
       {% endfor %}
+      <p><a class="btn" href="/raffles/new">Crear una rifa</a></p>
     {% elif organizer and organizer.organizer_status == 'requested' %}
       <p class="notice">Tu solicitud para organizar rifas está en revisión. Te avisamos aquí cuando esté lista.</p>
     {% else %}
+      <p class="muted">Para crear tu propia rifa, pide acceso como organizador.</p>
       <p><a class="btn secondary" href="/organizer">Quiero organizar una rifa</a></p>
     {% endif %}
   {% else %}
-    <p>Crea una rifa, compártela por WhatsApp y vende tus boletos.</p>
-    <p><a class="btn" href="/login?next=/raffles/new">Ingresar con Google</a></p>
+    <h1>Rifas por WhatsApp, sin libreta</h1>
+    <p class="lead">Crea tu rifa, comparte el enlace y cada quien elige su número y paga desde su celular.</p>
+
+    <div class="card sample" aria-label="Ejemplo de rifa">
+      <h2>Ejemplo: Rifa de una bicicleta</h2>
+      <div class="muted">Boleto $50 MXN · Sorteo el domingo a las 8 p.m.</div>
+      <div class="grid" aria-hidden="true">
+        <span>1</span><span class="sold">2</span><span>3</span><span class="sel">4</span><span>5</span>
+        <span class="sold">6</span><span class="sel">7</span><span>8</span><span class="sold">9</span><span>10</span>
+      </div>
+      <div class="muted">2 boletos: 4, 7 · <strong>$100 MXN</strong></div>
+    </div>
+
+    <ol class="steps">
+      <li><span><strong>Crea tu rifa</strong>Foto, premio, precio, hasta 100 boletos y la fecha del sorteo.</span></li>
+      <li><span><strong>Compártela por WhatsApp</strong>El enlace se ve con foto y cuántos boletos quedan.</span></li>
+      <li><span><strong>Cobra y sortea</strong>Te apartamos los números 48 horas mientras te pagan. El sorteo elige entre los boletos pagados y todos ven al ganador.</span></li>
+    </ol>
+    <p style="margin-bottom:.25rem"><strong>Formas de pago</strong></p>
+    <div class="pays"><span>Transferencia SPEI</span>{% if card_for_all %}<span>Tarjeta</span><span>OXXO</span>{% endif %}</div>
+
+    <p><a class="btn block" href="/login?next=/raffles/new">Crear mi rifa con Google</a></p>
+    <p class="hint">¿Compraste un boleto? Abre el enlace que te mandaron por WhatsApp, o <a href="/login?next=/">ingresa</a> para ver tus boletos.</p>
   {% endif %}
 {% endblock %}
