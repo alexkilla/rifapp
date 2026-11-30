@@ -350,5 +350,18 @@ def test_my_tickets_and_results_page(client, settings):
 
 def test_home_page_for_newcomers(client):
     page = client.get("/").text
-    assert "Crear mi rifa con Google" in page and "Compártela por WhatsApp" in page
+    assert "Quiero organizar una rifa" in page and 'href="/login?next=/organizer"' in page
+    assert "Compártela por WhatsApp" in page and "Si compras un boleto" in page and "apartados 48 horas" in page
     assert "Transferencia SPEI" in page and "OXXO" not in page  # card only on admin raffles by default
+
+
+def test_home_empty_states(client):
+    signed_in(client, "admin", "Ana María", "ana@example.com")
+    page = client.get("/").text
+    assert "Hola, Ana" in page and "Crea tu primera rifa" in page and 'href="/raffles/new"' in page
+    assert "Todavía no tienes boletos" in page
+
+    signed_in(client, "newbie", "Luis Pérez", "luis@example.com")
+    page = client.get("/").text
+    assert "Hola, Luis" in page and "Crea tu primera rifa" not in page
+    assert "Todavía no tienes boletos" in page and 'href="/organizer"' in page
