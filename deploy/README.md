@@ -54,6 +54,43 @@ The script installs Docker, clones the repo to `/opt/rifapp`, generates the othe
 and starts the stack. Run it again to update. The Keycloak admin password is
 `KEYCLOAK_ADMIN_PASSWORD` in `/opt/rifapp/.env` (user `admin`).
 
+## Staging (test copy)
+
+A second copy of the stack for testing with several buyers, next to production on the same server and
+behind the same Traefik. It has its own database, Keycloak and secrets in `/opt/rifapp-staging`, so
+nothing done there touches production. Settings: `deploy/env.staging.example`.
+
+| | Production | Staging |
+| --- | --- | --- |
+| App | https://rifapp.alexkilla.dev | https://staging.rifapp.alexkilla.dev |
+| Sign-in | https://auth.rifapp.alexkilla.dev | https://auth.staging.rifapp.alexkilla.dev |
+| Holds | 48 hours | 5 minutes (`RESERVATION_MINUTES`) |
+| Login | Google | Google, phone numbers with codes in the log, and `/dev/login?as=<name>` |
+| Payments | Mercado Pago, SPEI | Mercado Pago test credentials, SPEI, and a **Simular pago aprobado** button |
+
+One-time setup:
+
+1. DNS: `A` records for `staging.rifapp.alexkilla.dev` and `auth.staging.rifapp.alexkilla.dev` to the server.
+2. Google OAuth client (the production one): add the redirect URI
+   `https://auth.staging.rifapp.alexkilla.dev/realms/rifapp/broker/google/endpoint`.
+3. Optional, for card and OXXO: in Mercado Pago Developers create test accounts (*Cuentas de prueba*: one
+   seller, two buyers), put the seller's test access token in `MP_ACCESS_TOKEN` in
+   `/opt/rifapp-staging/.env`, and set the test app's webhook to
+   `https://staging.rifapp.alexkilla.dev/webhooks/mercadopago`.
+4. As root: `curl -fsSL https://raw.githubusercontent.com/alexkilla/rifapp/main/deploy/bootstrap.sh | bash -s -- --staging`
+   (Google credentials are copied from production's `.env`).
+
+Using it:
+
+- `rifapp-staging-compose down` when you finish testing (Keycloak needs about 1 GB of RAM), `rifapp-staging-compose up -d` to start again.
+- `rifapp-staging-compose down -v && rifapp-staging-compose up -d` wipes all staging data for a fresh round.
+- Phone login codes: `rifapp-staging-compose logs -f keycloak`. Any number works, e.g. 55 0000 0003.
+- Test users without Keycloak: open `https://staging.rifapp.alexkilla.dev/dev/login?as=comprador-07`.
+
+`DEV_LOGIN` and `FAKE_PAYMENTS` let anyone sign in as anyone and mark orders paid. The app refuses to
+start with either on unless `APP_URL` is a local address or starts with `staging`, so they can't be
+switched on in production by mistake.
+
 ## Notes
 
 - The realm is imported only on first start, so `APP_DOMAIN` and the login settings are baked in then.

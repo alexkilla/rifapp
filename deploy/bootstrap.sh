@@ -2,9 +2,19 @@
 # One-shot setup for a fresh Ubuntu 24.04 server. Run as root:
 #   curl -fsSL https://raw.githubusercontent.com/alexkilla/rifapp/main/deploy/bootstrap.sh | bash
 # Re-running is safe: it pulls the latest code and restarts. Existing secrets in .env are kept.
+#
+# Staging (a test copy next to production, behind the same Traefik; see deploy/README.md):
+#   curl -fsSL https://raw.githubusercontent.com/alexkilla/rifapp/main/deploy/bootstrap.sh | bash -s -- --staging
 set -euo pipefail
 BRANCH="${RIFAPP_BRANCH:-main}"
-DIR=/opt/rifapp
+STAGING="${RIFAPP_STAGING:-}"
+[ "${1:-}" = "--staging" ] && STAGING=1
+if [ -n "$STAGING" ]; then
+  DIR=/opt/rifapp-staging PROJECT=rifapp-staging ENV_EXAMPLE=deploy/env.staging.example
+else
+  DIR=/opt/rifapp PROJECT=rifapp ENV_EXAMPLE=deploy/env.prod.example
+fi
+CMD="$PROJECT-compose"
 
 if ! command -v docker >/dev/null; then
   curl -fsSL https://get.docker.com | sh
@@ -22,7 +32,7 @@ else
 fi
 cd "$DIR"
 
-[ -f .env ] || cp deploy/env.prod.example .env
+[ -f .env ] || cp "$ENV_EXAMPLE" .env
 for key in POSTGRES_PASSWORD KEYCLOAK_ADMIN_PASSWORD OIDC_CLIENT_SECRET SESSION_SECRET; do
   if grep -q "^$key=$" .env; then
     sed -i "s|^$key=$|$key=$(openssl rand -hex 24)|" .env
@@ -30,14 +40,24 @@ for key in POSTGRES_PASSWORD KEYCLOAK_ADMIN_PASSWORD OIDC_CLIENT_SECRET SESSION_
 done
 chmod 600 .env
 
+setenv() { if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >> .env; fi; }
+getenv() { grep "^$1=" .env | cut -d= -f2- || true; }
+
+if [ -n "$STAGING" ] && [ -f /opt/rifapp/.env ]; then
+  # Same Google OAuth client (it needs the staging redirect URI added) and admins as production.
+  for key in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET ADMIN_EMAILS; do
+    if [ -z "$(getenv $key)" ]; then
+      setenv "$key" "$(grep "^$key=" /opt/rifapp/.env | cut -d= -f2- || true)"
+    fi
+  done
+fi
+
 if grep -q '^GOOGLE_CLIENT_ID=$' .env; then
   echo "Put GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in $DIR/.env, then run this script again."
   exit 1
 fi
 
 # Pick the HTTPS front: our own Caddy, or an existing Traefik that already owns port 443.
-setenv() { if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >> .env; fi; }
-getenv() { grep "^$1=" .env | cut -d= -f2- || true; }
 TRAEFIK=$(docker ps --format '{{.ID}} {{.Image}}' | awk '$2 ~ /traefik/ {print $1; exit}')
 if [ -z "$(getenv PROXY)" ]; then
   if [ -n "$TRAEFIK" ]; then setenv PROXY traefik
@@ -46,7 +66,11 @@ if [ -z "$(getenv PROXY)" ]; then
   else setenv PROXY caddy; fi
 fi
 
-FILES="-f docker-compose.yml -f deploy/compose.prod.yml"
+if [ -n "$STAGING" ] && [ "$(getenv PROXY)" != traefik ]; then
+  echo "Staging runs only behind Traefik (production's Caddy owns ports 80/443). Set PROXY=traefik in $DIR/.env."; exit 1
+fi
+
+FILES="-p $PROJECT -f docker-compose.yml -f deploy/compose.prod.yml"
 if [ "$(getenv PROXY)" = traefik ]; then
   if [ -z "$(getenv TRAEFIK_NETWORK)" ] && [ -n "$TRAEFIK" ]; then
     NET=$(docker inspect "$TRAEFIK" --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' | awk '{print $1}')
@@ -56,15 +80,16 @@ if [ "$(getenv PROXY)" = traefik ]; then
     setenv TRAEFIK_NETWORK "$NET"; setenv TRAEFIK_ENTRYPOINT "${EP:-websecure}"; setenv TRAEFIK_CERTRESOLVER "$CR"
   fi
   CR=$(getenv TRAEFIK_CERTRESOLVER)
+  PREFIX=$(getenv ROUTER_PREFIX); PREFIX=${PREFIX:-rifapp}
   if [ -n "$CR" ]; then
     cat > deploy/compose.certresolver.yml <<YML
 services:
   web:
     labels:
-      traefik.http.routers.rifapp.tls.certresolver: $CR
+      traefik.http.routers.$PREFIX.tls.certresolver: $CR
   keycloak:
     labels:
-      traefik.http.routers.rifapp-auth.tls.certresolver: $CR
+      traefik.http.routers.$PREFIX-auth.tls.certresolver: $CR
 YML
     FILES="$FILES -f deploy/compose.traefik.yml -f deploy/compose.certresolver.yml"
   else
@@ -77,5 +102,10 @@ fi
 
 docker compose $FILES up -d --build
 docker compose $FILES ps
-echo "docker compose $FILES \"\$@\"" > /usr/local/bin/rifapp-compose.tmp && { echo '#!/bin/sh'; echo "cd $DIR"; cat /usr/local/bin/rifapp-compose.tmp; } > /usr/local/bin/rifapp-compose && rm /usr/local/bin/rifapp-compose.tmp && chmod +x /usr/local/bin/rifapp-compose
-echo "Manage it with: rifapp-compose ps | logs -f web | restart"
+printf '#!/bin/sh\ncd %s\nexec docker compose %s "$@"\n' "$DIR" "$FILES" > "/usr/local/bin/$CMD"
+chmod +x "/usr/local/bin/$CMD"
+echo "Manage it with: $CMD ps | logs -f web | restart"
+if [ -n "$STAGING" ]; then
+  echo "Stop staging when you're done testing: $CMD down    Start it again: $CMD up -d"
+  echo "Wipe its data (orders, raffles, test users) between rounds: $CMD down -v && $CMD up -d"
+fi

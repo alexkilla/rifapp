@@ -72,6 +72,11 @@ services:
       CARD_PAYMENTS_FOR: ${CARD_PAYMENTS_FOR:-admins}
       KEYCLOAK_STATS_CLIENT_ID: ${KEYCLOAK_STATS_CLIENT_ID:-}
       KEYCLOAK_STATS_CLIENT_SECRET: ${KEYCLOAK_STATS_CLIENT_SECRET:-}
+      # Testing switches for local development and staging (see deploy/README.md, Staging). Off by default.
+      RESERVATION_MINUTES: ${RESERVATION_MINUTES:-}
+      DEV_LOGIN: ${DEV_LOGIN:-}
+      FAKE_PAYMENTS: ${FAKE_PAYMENTS:-}
+      STAGING_BANNER: ${STAGING_BANNER:-}
     volumes:
       - web-data:/data
     ports:
