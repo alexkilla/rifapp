@@ -97,3 +97,18 @@ are signed in to the others.
 - Set `RIFAPP_URL` / `APP_URL` to the public app URL (the client's redirect and logout URLs are built from it).
 - Add the production redirect URI to the Google OAuth client.
 - If phone login is turned on: a real `OtpSender`, never `log`.
+
+## Login stats
+
+The site admin page (`/admin`, for `ADMIN_EMAILS`) counts signups and logins from the app's own
+database, so that history is kept for good. Failed logins only exist in Keycloak's event log, which
+the realm keeps for 7 days. To show them too, give the app a client that may read events. Each
+visit to `/admin` copies the last 7 days of counts into the app's database, so the history stays
+complete as long as someone opens `/admin` at least once a week.
+
+1. Keycloak admin console → realm **rifapp** → Clients → **Create client**: client ID `rifapp-stats`,
+   *Client authentication* on, only *Service accounts roles* ticked.
+2. That client → **Service accounts roles** → Assign role → filter by clients → `realm-management`
+   → **view-events**.
+3. **Credentials** tab → copy the secret. Put `KEYCLOAK_STATS_CLIENT_ID=rifapp-stats` and
+   `KEYCLOAK_STATS_CLIENT_SECRET=<secret>` in `.env` and restart `web`.

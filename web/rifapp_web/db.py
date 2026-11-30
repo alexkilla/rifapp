@@ -64,6 +64,18 @@ CREATE TABLE IF NOT EXISTS orders (
     paid_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS logins (
+    user_id TEXT NOT NULL REFERENCES users(id),
+    at TEXT NOT NULL                -- UTC ISO 8601
+);
+CREATE INDEX IF NOT EXISTS logins_at ON logins(at);
+-- Daily counts copied from Keycloak's event log, which only keeps 7 days (failed logins, say).
+CREATE TABLE IF NOT EXISTS auth_event_counts (
+    day TEXT NOT NULL,              -- YYYY-MM-DD, Mexico City
+    type TEXT NOT NULL,             -- Keycloak event type, e.g. LOGIN_ERROR
+    count INTEGER NOT NULL,
+    PRIMARY KEY (day, type)
+);
 CREATE TABLE IF NOT EXISTS tickets (
     raffle_id INTEGER NOT NULL REFERENCES raffles(id),
     number INTEGER NOT NULL,
@@ -163,6 +175,66 @@ class Database:
                 "phone_number = excluded.phone_number",
                 (user_id, name, email, phone_number),
             )
+
+    def record_login(self, user_id: str) -> None:
+        with self.connect() as conn:
+            conn.execute("INSERT INTO logins (user_id, at) VALUES (?, ?)", (user_id, iso(utcnow())))
+
+    def save_auth_event_counts(self, counts: dict[tuple[str, str], int]) -> None:
+        """(day, type) -> count. Replaces those days, so re-reading the same events doesn't double them."""
+        with self.connect() as conn:
+            conn.executemany(
+                "INSERT INTO auth_event_counts (day, type, count) VALUES (?, ?, ?) "
+                "ON CONFLICT(day, type) DO UPDATE SET count = excluded.count",
+                [(day, kind, n) for (day, kind), n in counts.items()])
+
+    def site_stats(self, since: datetime, tz_offset_hours: int = -6) -> dict:
+        """Totals and per-day counts since a moment, for the site admin page.
+
+        Days are local (Mexico City has no daylight saving time since 2022, so a fixed -6 h offset).
+        """
+        self.expire_orders()
+        since_iso = iso(since)
+        shift = f"{tz_offset_hours:+d} hours"
+        day_of = lambda col: f"date({col}, '{shift}')"
+        # SQLite CURRENT_TIMESTAMP ("YYYY-MM-DD HH:MM:SS") and ISO strings both compare and parse fine.
+        queries = {
+            "signups": f"SELECT {day_of('created_at')} AS day, COUNT(*) FROM users "
+                       f"WHERE datetime(created_at) >= datetime(?) GROUP BY day",
+            "logins": f"SELECT {day_of('at')} AS day, COUNT(*) FROM logins WHERE datetime(at) >= datetime(?) GROUP BY day",
+            "active_users": f"SELECT {day_of('at')} AS day, COUNT(DISTINCT user_id) FROM logins "
+                            f"WHERE datetime(at) >= datetime(?) GROUP BY day",
+            "raffles": f"SELECT {day_of('created_at')} AS day, COUNT(*) FROM raffles "
+                       f"WHERE datetime(created_at) >= datetime(?) GROUP BY day",
+            "tickets_reserved": f"SELECT {day_of('created_at')} AS day, "
+                                f"SUM(LENGTH(numbers) - LENGTH(REPLACE(numbers, ',', '')) + 1) FROM orders "
+                                f"WHERE datetime(created_at) >= datetime(?) GROUP BY day",
+            "tickets_paid": f"SELECT {day_of('paid_at')} AS day, "
+                            f"SUM(LENGTH(numbers) - LENGTH(REPLACE(numbers, ',', '')) + 1) FROM orders "
+                            f"WHERE status = 'paid' AND datetime(paid_at) >= datetime(?) GROUP BY day",
+            "revenue_mercadopago": f"SELECT {day_of('paid_at')} AS day, SUM(amount_cents) FROM orders "
+                                   f"WHERE status = 'paid' AND method = 'mercadopago' "
+                                   f"AND datetime(paid_at) >= datetime(?) GROUP BY day",
+            "revenue_spei": f"SELECT {day_of('paid_at')} AS day, SUM(amount_cents) FROM orders "
+                            f"WHERE status = 'paid' AND COALESCE(method, 'spei') <> 'mercadopago' "
+                            f"AND datetime(paid_at) >= datetime(?) GROUP BY day",
+            "failed_logins": "SELECT day, count FROM auth_event_counts WHERE type = 'LOGIN_ERROR' AND day >= ?",
+        }
+        since_day = (since + timedelta(hours=tz_offset_hours)).date().isoformat()
+        by_day: dict[str, dict[str, int]] = {}
+        with self.connect() as conn:
+            for name, sql in queries.items():
+                arg = since_day if name == "failed_logins" else since_iso
+                for day, n in conn.execute(sql, (arg,)).fetchall():
+                    if day:
+                        by_day.setdefault(day, {})[name] = n or 0
+            totals = {
+                "users": conn.execute("SELECT COUNT(*) FROM users").fetchone()[0],
+                "raffles": conn.execute("SELECT COUNT(*) FROM raffles").fetchone()[0],
+                "organizers_waiting": conn.execute(
+                    "SELECT COUNT(*) FROM users WHERE organizer_status = 'requested'").fetchone()[0],
+            }
+        return {"by_day": by_day, "totals": totals}
 
     def get_user(self, user_id: str) -> sqlite3.Row | None:
         with self.connect() as conn:

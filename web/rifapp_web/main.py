@@ -10,14 +10,16 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from urllib.parse import quote, urlencode
 
+import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
 from .auth import build_router, current_user, login_redirect
 from .config import Settings, load_settings
+from .keycloak_events import KeycloakEventsError, fetch_event_counts
 from .db import MAX_TICKETS, Database, iso, numbers_of, utcnow
 from .media import DEFAULT_PICTURE, InvalidImage, is_saved_picture, preview_name, save_raffle_picture
 from .payments import (MercadoPago, PaymentError, clean_clabe, clean_whatsapp, payment_covers,
@@ -29,7 +31,8 @@ MEXICO_CITY = ZoneInfo("America/Mexico_City")
 TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
 
-def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None = None,
+               keycloak_events=fetch_event_counts) -> FastAPI:
     """mercadopago: a client to use instead of the real one (tests). By default one is made when
     MP_ACCESS_TOKEN is set, and Mercado Pago isn't offered when it isn't."""
     settings = settings or load_settings()
@@ -46,7 +49,8 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         https_only=settings.secure_cookies,
     )
     app.include_router(build_router(
-        settings, on_login=lambda u: db.upsert_user(u["id"], u["name"], u.get("email"), u.get("phone_number"))))
+        settings, on_login=lambda u: (db.upsert_user(u["id"], u["name"], u.get("email"), u.get("phone_number")),
+                                      db.record_login(u["id"]))))
 
     Path(settings.media_dir).mkdir(parents=True, exist_ok=True)
     app.mount("/media", StaticFiles(directory=settings.media_dir), name="media")
@@ -495,7 +499,41 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         if not current_user(request):
             return login_redirect(request)
         require_admin(request)
-        return render(request, "site_admin.html", organizers=db.organizers())
+        events_problem = None
+        if settings.keycloak_stats_client_id:
+            try:
+                db.save_auth_event_counts(keycloak_events(settings))
+            except KeycloakEventsError:
+                log.exception("Could not read Keycloak events")
+                events_problem = "No se pudieron leer los inicios de sesión fallidos de Keycloak."
+        now = utcnow()
+        stats = db.site_stats(now - timedelta(days=30))
+        today = (now - timedelta(hours=6)).date()
+        days = [(today - timedelta(days=i)).isoformat() for i in range(14)]
+        def total(name, n_days):
+            keep = {(today - timedelta(days=i)).isoformat() for i in range(n_days)}
+            return sum(v.get(name, 0) for d, v in stats["by_day"].items() if d in keep)
+        return render(request, "site_admin.html", organizers=db.organizers(), stats=stats, days=days,
+                      total=total, events_on=bool(settings.keycloak_stats_client_id), events_problem=events_problem)
+
+    @app.get("/status")
+    def status():
+        """For an uptime monitor: checks the database and Keycloak, not just that the app answers."""
+        problems = []
+        try:
+            with db.connect() as conn:
+                conn.execute("SELECT 1")
+        except Exception:
+            log.exception("Status: database check failed")
+            problems.append("database")
+        try:
+            httpx.get(settings.metadata_url, timeout=3).raise_for_status()
+        except httpx.HTTPError:
+            log.exception("Status: Keycloak check failed")
+            problems.append("keycloak")
+        if problems:
+            return JSONResponse({"ok": False, "failing": problems}, status_code=503)
+        return {"ok": True}
 
     @app.post("/admin/organizers/{user_id}")
     def set_organizer(request: Request, user_id: str, action: str = Form("")):

@@ -25,6 +25,9 @@ class Settings:
     admin_emails: tuple[str, ...] = ()
     # Whose raffles offer card and OXXO through the one Mercado Pago account: "admins" or "all".
     card_payments_for: str = "admins"
+    # Optional: a Keycloak client allowed to read login events, for failed-login counts on /admin.
+    keycloak_stats_client_id: str = ""
+    keycloak_stats_client_secret: str = ""
 
     @property
     def issuer(self) -> str:
@@ -58,4 +61,6 @@ def load_settings() -> Settings:
         reservation_hours=int(os.environ.get("RESERVATION_HOURS", "48")),
         admin_emails=tuple(e.strip().lower() for e in os.environ.get("ADMIN_EMAILS", "").split(",") if e.strip()),
         card_payments_for=os.environ.get("CARD_PAYMENTS_FOR", "admins").strip().lower(),
+        keycloak_stats_client_id=os.environ.get("KEYCLOAK_STATS_CLIENT_ID", ""),
+        keycloak_stats_client_secret=os.environ.get("KEYCLOAK_STATS_CLIENT_SECRET", ""),
     )

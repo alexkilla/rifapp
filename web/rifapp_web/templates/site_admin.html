@@ -8,13 +8,46 @@
   .pill { font-size: .8rem; font-weight: 600; padding: .1rem .5rem; border-radius: 1rem; white-space: nowrap; }
   .pill.requested { background: #fff6d6; color: #7a5a00; }
   .pill.approved { background: var(--green-soft); color: var(--green); }
+  .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin: 1rem 0; }
+  .stats div { background: var(--green-soft); border-radius: .6rem; padding: .6rem .75rem; }
+  .stats .wide { grid-column: 1 / -1; }
+  .stats span, .stats small { display: block; font-size: .8rem; color: var(--muted); }
+  .stats strong { font-size: 1.35rem; }
+  h2 { font-size: 1.15rem; margin: 1.5rem 0 .5rem; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .85rem; font-variant-numeric: tabular-nums; }
+  th, td { padding: .35rem .4rem; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
   .pill.removed { background: var(--sold); color: var(--muted); }
 </style>
 {% endblock %}
 {% block content %}
   <h1>Admin</h1>
-  {% block stats %}{% endblock %}
-  <h2>Organizadores</h2>
+  {% if stats.totals.organizers_waiting %}
+    <p class="notice"><strong>{{ stats.totals.organizers_waiting }}</strong> {{ 'persona espera' if stats.totals.organizers_waiting == 1 else 'personas esperan' }} aprobación para organizar. <a href="#organizadores">Ver</a></p>
+  {% endif %}
+  <div class="stats">
+    <div><span>Usuarios</span><strong>{{ stats.totals.users }}</strong><small>+{{ total('signups', 7) }} en 7 días</small></div>
+    <div><span>Ingresos, 7 días</span><strong>{{ total('logins', 7) }}</strong><small>{% if events_on %}{{ total('failed_logins', 7) }} fallidos{% else %}&nbsp;{% endif %}</small></div>
+    <div><span>Rifas</span><strong>{{ stats.totals.raffles }}</strong><small>+{{ total('raffles', 30) }} en 30 días</small></div>
+    <div><span>Boletos pagados, 30 días</span><strong>{{ total('tickets_paid', 30) }}</strong><small>{{ total('tickets_reserved', 30) }} apartados</small></div>
+    <div class="wide"><span>Cobrado, 30 días</span><strong>{{ (total('revenue_mercadopago', 30) + total('revenue_spei', 30)) | mxn }}</strong>
+      <small>Mercado Pago {{ total('revenue_mercadopago', 30) | mxn }} · SPEI {{ total('revenue_spei', 30) | mxn }}</small></div>
+  </div>
+  {% if events_problem %}<p class="error">{{ events_problem }}</p>{% endif %}
+  <h2>Últimos 14 días</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Día</th><th>Nuevos</th><th>Ingresos</th>{% if events_on %}<th>Fallidos</th>{% endif %}<th>Rifas</th><th>Apartados</th><th>Pagados</th><th>Cobrado</th></tr></thead>
+    <tbody>
+    {% for d in days %}{% set v = stats.by_day.get(d, {}) %}
+      <tr><td>{{ d[8:10] }}/{{ d[5:7] }}</td><td>{{ v.signups or 0 }}</td><td>{{ v.logins or 0 }}</td>{% if events_on %}<td>{{ v.failed_logins or 0 }}</td>{% endif %}
+        <td>{{ v.raffles or 0 }}</td><td>{{ v.tickets_reserved or 0 }}</td><td>{{ v.tickets_paid or 0 }}</td>
+        <td>{{ ((v.revenue_mercadopago or 0) + (v.revenue_spei or 0)) | mxn }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <p class="hint">Ingresos cuenta cada vez que alguien entra a Rifapp. Las horas son del centro de México.</p>
+  <h2 id="organizadores">Organizadores</h2>
   {% set labels = {'requested': 'Pidió acceso', 'approved': 'Aprobado', 'removed': 'Sin acceso'} %}
   {% for o in organizers %}
     <div class="card">
