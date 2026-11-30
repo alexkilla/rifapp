@@ -60,6 +60,9 @@
     .checkout .sum { flex: 1; font-size: .95rem; }
     .checkout .sum strong { display: block; font-size: 1.1rem; }
     .actions { display: grid; gap: .6rem; margin-top: 1.25rem; }
+  .ready { border: 2px solid var(--green); }
+  .share-link { display: flex; gap: .5rem; }
+  .share-link input { flex: 1; min-width: 0; margin: 0; }
   </style>
 {% endblock %}
 {% block content %}
@@ -80,6 +83,23 @@
     </div>
   </article>
 
+  {% if just_created and is_owner %}
+  <section class="card ready">
+    <h2 style="margin-top:0">¡Tu rifa está lista!</h2>
+    <p>Comparte el enlace en tus grupos de WhatsApp. Quien lo abra puede elegir sus números y pagar.</p>
+    <p><a class="btn block" href="{{ whatsapp_url }}">Compartir por WhatsApp</a></p>
+    <div class="share-link"><input id="share-url" value="{{ share_url }}" readonly aria-label="Enlace de la rifa">
+      <button class="btn secondary" type="button" id="copy-link">Copiar</button></div>
+  </section>
+  <script>
+    document.getElementById("copy-link").addEventListener("click", function (e) {
+      if (!navigator.clipboard) return;
+      navigator.clipboard.writeText(document.getElementById("share-url").value).then(function () {
+        e.target.textContent = "¡Copiado!"; setTimeout(function () { e.target.textContent = "Copiar"; }, 1500);
+      });
+    });
+  </script>
+  {% endif %}
   {% if raffle.winning_ticket is not none %}
     <p class="notice">Esta rifa ya se sorteó. Número ganador: <strong>{{ raffle.winning_ticket }}</strong>.</p>
     <p><a class="btn block" href="/r/{{ raffle.slug }}/results">Ver ganador</a></p>

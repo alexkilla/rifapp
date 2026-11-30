@@ -38,7 +38,7 @@
     <a href="/"><strong>Rifapp</strong></a>
     <nav>
       {% if user %}
-        <span class="muted">{{ user.name or user.phone_number }}</span> · <a href="/logout">Salir</a>
+        {% if is_admin %}<a href="/admin">Admin</a> · {% endif %}<span class="muted">{{ user.name or user.phone_number }}</span> · <a href="/logout">Salir</a>
       {% else %}
         <a href="/login?next={{ (request.url.path ~ ('?' ~ request.url.query if request.url.query else '')) | urlencode }}">Ingresar</a>
       {% endif %}

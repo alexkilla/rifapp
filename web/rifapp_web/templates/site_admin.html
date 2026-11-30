@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Admin · Rifapp{% endblock %}
+{% block head %}
+<style>
+  .row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; }
+  .row form { margin: 0; }
+  .row .btn { padding: .45rem .8rem; font-size: .9rem; }
+  .pill { font-size: .8rem; font-weight: 600; padding: .1rem .5rem; border-radius: 1rem; white-space: nowrap; }
+  .pill.requested { background: #fff6d6; color: #7a5a00; }
+  .pill.approved { background: var(--green-soft); color: var(--green); }
+  .pill.removed { background: var(--sold); color: var(--muted); }
+</style>
+{% endblock %}
+{% block content %}
+  <h1>Admin</h1>
+  {% block stats %}{% endblock %}
+  <h2>Organizadores</h2>
+  {% set labels = {'requested': 'Pidió acceso', 'approved': 'Aprobado', 'removed': 'Sin acceso'} %}
+  {% for o in organizers %}
+    <div class="card">
+      <div class="row">
+        <div><strong>{{ o.name or o.email or o.phone_number }}</strong>
+          <span class="pill {{ o.organizer_status }}">{{ labels[o.organizer_status] }}</span>
+          <div class="muted">{{ o.email or o.phone_number or '' }}{% if o.raffles %} · {{ o.raffles }} {{ 'rifa' if o.raffles == 1 else 'rifas' }}{% endif %}</div></div>
+        <form method="post" action="/admin/organizers/{{ o.id | urlencode }}">
+          {% if o.organizer_status == 'approved' %}
+            <button class="btn secondary" name="action" value="remove" type="submit">Quitar acceso</button>
+          {% else %}
+            <button class="btn" name="action" value="approve" type="submit">Aprobar</button>
+          {% endif %}
+        </form>
+      </div>
+    </div>
+  {% else %}
+    <p class="muted">Nadie ha pedido organizar rifas todavía.</p>
+  {% endfor %}
+{% endblock %}

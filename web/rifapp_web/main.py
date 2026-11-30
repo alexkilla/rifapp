@@ -52,13 +52,35 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
     app.mount("/media", StaticFiles(directory=settings.media_dir), name="media")
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
+    def is_admin(email: str | None) -> bool:
+        return bool(email) and email.strip().lower() in settings.admin_emails
+
+    def can_organize(user: dict | None) -> bool:
+        if not user:
+            return False
+        if is_admin(user.get("email")):
+            return True
+        row = db.get_user(user["id"])
+        return bool(row and row["organizer_status"] == "approved")
+
     def card_payments_for(owner_id: str) -> bool:
-        """Whether raffles of this organizer offer card and OXXO through Mercado Pago."""
-        return mercadopago is not None
+        """Whether this organizer's raffles offer card and OXXO through Mercado Pago.
+
+        All card money lands in the one Mercado Pago account the server is set up with, so by default
+        only the admins' raffles offer it (CARD_PAYMENTS_FOR=admins); everyone else's take SPEI.
+        """
+        if mercadopago is None:
+            return False
+        if settings.card_payments_for == "all":
+            return True
+        owner = db.get_user(owner_id)
+        return bool(owner and is_admin(owner["email"]))
 
     def render(request: Request, name: str, status_code: int = 200, **context):
+        user = current_user(request)
         return TEMPLATES.TemplateResponse(
-            request, name, {"user": current_user(request), "app_url": settings.app_url, **context},
+            request, name, {"user": user, "app_url": settings.app_url,
+                            "is_admin": bool(user and is_admin(user.get("email"))), **context},
             status_code=status_code)
 
     def raffle_or_404(slug: str):
@@ -71,12 +93,33 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
     def home(request: Request):
         user = current_user(request)
         raffles = db.raffles_owned_by(user["id"]) if user else []
-        return render(request, "home.html", raffles=raffles)
+        return render(request, "home.html", raffles=raffles, can_organize=can_organize(user),
+                      organizer=db.get_user(user["id"]) if user else None)
+
+    @app.get("/organizer", response_class=HTMLResponse)
+    def organizer_page(request: Request):
+        """Where someone who isn't an organizer yet asks to become one."""
+        user = current_user(request)
+        if not user:
+            return login_redirect(request)
+        if can_organize(user):
+            return RedirectResponse("/raffles/new", status_code=303)
+        return render(request, "organizer.html", organizer=db.get_user(user["id"]))
+
+    @app.post("/organizer/request")
+    def request_organizer(request: Request):
+        user = current_user(request)
+        if not user:
+            return login_redirect(request, "/organizer")
+        db.request_organizer(user["id"])
+        return RedirectResponse("/organizer", status_code=303)
 
     @app.get("/raffles/new", response_class=HTMLResponse)
     def new_raffle(request: Request):
         if not current_user(request):
             return login_redirect(request)
+        if not can_organize(current_user(request)):
+            return RedirectResponse("/organizer", status_code=303)
         return render(request, "new_raffle.html", max_tickets=MAX_TICKETS, form={},
                       mercadopago_enabled=card_payments_for(current_user(request)["id"]))
 
@@ -94,6 +137,8 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         user = current_user(request)
         if not user:
             return login_redirect(request, "/raffles/new")
+        if not can_organize(user):
+            return RedirectResponse("/organizer", status_code=303)
         form = {"title": title, "total_tickets": total_tickets, "ticket_price": ticket_price,
                 "description": description, "prize": prize, "spei_clabe": spei_clabe, "spei_bank": spei_bank,
                 "spei_holder": spei_holder, "organizer_whatsapp": organizer_whatsapp}
@@ -126,7 +171,7 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
             return form_error(request, form, problem)
         slug = db.create_raffle(user["id"], title.strip(), description.strip(), prize.strip(),
                                 price_cents, tickets, image, **payment_info)
-        return RedirectResponse(f"/r/{slug}", status_code=303)
+        return RedirectResponse(f"/r/{slug}?lista=1", status_code=303)
 
     def ticket_grid(raffle, user, selected: set[int] = frozenset()):
         """One entry per number: (number, "available" | "reserved" | "sold" | "mine", selected)."""
@@ -142,7 +187,7 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         return grid
 
     @app.get("/r/{slug}", response_class=HTMLResponse)
-    def raffle_page(request: Request, slug: str, n: list[int] = Query(default=[])):
+    def raffle_page(request: Request, slug: str, n: list[int] = Query(default=[]), lista: bool = False):
         """The page a WhatsApp link points to. Public, so the link preview and page work signed out."""
         raffle = raffle_or_404(slug)
         user = current_user(request)
@@ -154,6 +199,7 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
             whatsapp_url="https://wa.me/?text=" + quote(share_text), grid=ticket_grid(raffle, user, set(n)),
             my_orders=db.orders_of_user(raffle["id"], user["id"]) if user else [],
             is_owner=bool(user and user["id"] == raffle["owner_id"]),
+            just_created=lista,
             og_description=preview_description(raffle, available),
             og_image=(f"{settings.app_url}/media/{preview_name(raffle['image'])}" if raffle["image"]
                       else f"{settings.app_url}{DEFAULT_PICTURE}"),
@@ -166,6 +212,7 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         taken = db.taken_numbers(raffle["id"])
         free = [x for x in numbers if x not in taken]
         return render(request, "buy.html", raffle=raffle, numbers=free,
+                      card_payments=card_payments_for(raffle["owner_id"]),
                       total_cents=len(free) * raffle["ticket_price_cents"], error=error,
                       hold_hours=settings.reservation_hours, status_code=status_code)
 
@@ -404,6 +451,29 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         if raffle["winning_ticket"] is not None:
             winner = db.winner_of(raffle["id"], raffle["winning_ticket"])
         return render(request, "results.html", raffle=raffle, winner=winner)
+
+    # Site admin
+
+    def require_admin(request: Request):
+        user = current_user(request)
+        if not user or not is_admin(user.get("email")):
+            raise HTTPException(status_code=404)
+        return user
+
+    @app.get("/admin", response_class=HTMLResponse)
+    def site_admin(request: Request):
+        if not current_user(request):
+            return login_redirect(request)
+        require_admin(request)
+        return render(request, "site_admin.html", organizers=db.organizers())
+
+    @app.post("/admin/organizers/{user_id}")
+    def set_organizer(request: Request, user_id: str, action: str = Form("")):
+        require_admin(request)
+        if action not in ("approve", "remove") or db.get_user(user_id) is None:
+            raise HTTPException(status_code=400)
+        db.set_organizer_status(user_id, "approved" if action == "approve" else "removed")
+        return RedirectResponse("/admin", status_code=303)
 
     @app.get("/healthz")
     def healthz():

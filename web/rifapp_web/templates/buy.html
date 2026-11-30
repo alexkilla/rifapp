@@ -14,7 +14,7 @@
       {% for x in numbers %}<input type="hidden" name="n" value="{{ x }}">{% endfor %}
       <button class="btn block" type="submit">Apartar y pagar</button>
     </form>
-    <p class="hint">Te los guardamos {{ hold_hours }} horas para que pagues con tarjeta, en OXXO o por
+    <p class="hint">Te los guardamos {{ hold_hours }} horas para que pagues {% if card_payments %}con tarjeta, en OXXO o {% endif %}por
       transferencia SPEI. Si no se paga a tiempo, los números se vuelven a poner a la venta.</p>
   {% else %}
     <p>Esos números ya no están disponibles.</p>

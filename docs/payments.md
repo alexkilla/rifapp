@@ -24,7 +24,12 @@ on **Pagos y pedidos**.
    `https://<your domain>/webhooks/mercadopago`, tick **Pagos**, save, and copy the secret into
    `MP_WEBHOOK_SECRET`.
 
-Without `MP_ACCESS_TOKEN` the Mercado Pago option isn't shown and buyers can only pay by SPEI. Mercado
+Without `MP_ACCESS_TOKEN` the Mercado Pago option isn't shown and buyers can only pay by SPEI.
+
+Every card and OXXO payment lands in the one Mercado Pago account behind `MP_ACCESS_TOKEN`. So by
+default only raffles created by the admins (`ADMIN_EMAILS`) offer it; other organizers' raffles take
+SPEI transfers to their own CLABE, which is then required when they create a raffle. Set
+`CARD_PAYMENTS_FOR=all` to offer card and OXXO on every raffle. Mercado
 Pago only sends notifications to a public `https` `APP_URL`.
 
 ## OXXO and late payments

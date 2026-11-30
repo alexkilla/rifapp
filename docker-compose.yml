@@ -68,6 +68,8 @@ services:
       MP_ACCESS_TOKEN: ${MP_ACCESS_TOKEN:-}
       MP_WEBHOOK_SECRET: ${MP_WEBHOOK_SECRET:-}
       RESERVATION_HOURS: ${RESERVATION_HOURS:-48}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      CARD_PAYMENTS_FOR: ${CARD_PAYMENTS_FOR:-admins}
     volumes:
       - web-data:/data
     ports:

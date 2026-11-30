@@ -2,13 +2,19 @@
 {% block content %}
   <h1>Rifas</h1>
   {% if user %}
-    <p><a class="btn" href="/raffles/new">Crear una rifa</a></p>
-    {% for r in raffles %}
-      <div class="card"><a href="/r/{{ r.slug }}">{{ r.title }}</a>
-        <div class="muted">{{ r.sold }} de {{ r.total_tickets }} boletos vendidos</div></div>
+    {% if can_organize %}
+      <p><a class="btn" href="/raffles/new">Crear una rifa</a></p>
+      {% for r in raffles %}
+        <div class="card"><a href="/r/{{ r.slug }}">{{ r.title }}</a>
+          <div class="muted">{{ r.sold }} de {{ r.total_tickets }} boletos vendidos</div></div>
+      {% else %}
+        <p class="muted">Todavía no has creado rifas.</p>
+      {% endfor %}
+    {% elif organizer and organizer.organizer_status == 'requested' %}
+      <p class="notice">Tu solicitud para organizar rifas está en revisión. Te avisamos aquí cuando esté lista.</p>
     {% else %}
-      <p class="muted">Todavía no has creado rifas.</p>
-    {% endfor %}
+      <p><a class="btn secondary" href="/organizer">Quiero organizar una rifa</a></p>
+    {% endif %}
   {% else %}
     <p>Crea una rifa, compártela por WhatsApp y vende tus boletos.</p>
     <p><a class="btn" href="/login?next=/raffles/new">Ingresar con Google</a></p>
