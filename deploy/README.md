@@ -100,3 +100,13 @@ switched on in production by mistake.
 - Logs and restarts: `rifapp-compose logs -f web`, `rifapp-compose ps`, `rifapp-compose restart` (installed by bootstrap.sh).
 - Behind Traefik configured from a file instead of command-line flags, set `TRAEFIK_NETWORK`,
   `TRAEFIK_ENTRYPOINT` and `TRAEFIK_CERTRESOLVER` in `.env` yourself, then run bootstrap.sh again.
+
+## Uptime alerts
+
+`https://<APP_DOMAIN>/status` answers `{"ok": true}` when the app, its database and Keycloak all
+work, and HTTP 503 naming what failed otherwise. (`/healthz` only says the app process is up.)
+
+Point a free uptime monitor at it, for example [UptimeRobot](https://uptimerobot.com) or
+[Better Stack](https://betterstack.com/uptime): a keyword monitor on `/status` looking for
+`"ok":true` every 5 minutes, alerting by email or the monitor's phone app. Nothing on the server
+needs to change.

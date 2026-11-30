@@ -22,6 +22,13 @@ class Settings:
     mp_access_token: str = ""
     mp_webhook_secret: str = ""  # Your integrations > Webhooks; empty skips the signature check
     reservation_hours: int = 48  # how long picked numbers are held while the buyer pays
+    # Emails (lowercase) of the site's admins: they see /admin, approve organizers, and are organizers.
+    admin_emails: tuple[str, ...] = ()
+    # Whose raffles offer card and OXXO through the one Mercado Pago account: "admins" or "all".
+    card_payments_for: str = "admins"
+    # Optional: a Keycloak client allowed to read login events, for failed-login counts on /admin.
+    keycloak_stats_client_id: str = ""
+    keycloak_stats_client_secret: str = ""
     # Testing switches, for staging and local development only (see staging.py). All off by default.
     reservation_minutes: int = 0  # when set, holds last this many minutes instead of reservation_hours
     dev_login: bool = False       # /dev/login?as=<name> signs anyone in as a test user
@@ -73,6 +80,10 @@ def load_settings() -> Settings:
         mp_access_token=os.environ.get("MP_ACCESS_TOKEN", ""),
         mp_webhook_secret=os.environ.get("MP_WEBHOOK_SECRET", ""),
         reservation_hours=int(os.environ.get("RESERVATION_HOURS", "48")),
+        admin_emails=tuple(e.strip().lower() for e in os.environ.get("ADMIN_EMAILS", "").split(",") if e.strip()),
+        card_payments_for=os.environ.get("CARD_PAYMENTS_FOR", "admins").strip().lower(),
+        keycloak_stats_client_id=os.environ.get("KEYCLOAK_STATS_CLIENT_ID", ""),
+        keycloak_stats_client_secret=os.environ.get("KEYCLOAK_STATS_CLIENT_SECRET", ""),
         reservation_minutes=int(os.environ.get("RESERVATION_MINUTES", "0") or 0),
         dev_login=_flag("DEV_LOGIN"),
         fake_payments=_flag("FAKE_PAYMENTS"),

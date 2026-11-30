@@ -15,8 +15,9 @@ from .test_app import signed_in as _signed_in
 
 
 def signed_in(client, user_id):
-    """Signs in and creates the user row, as a real login does."""
-    user = _signed_in(client, user_id, name=user_id, email=f"{user_id}@example.com")
+    """Signs in and creates the user row, as a real login does. "org" is a site admin, so it can organize."""
+    email = "ana@example.com" if user_id == "org" else f"{user_id}@example.com"
+    user = _signed_in(client, user_id, name=user_id, email=email)
     Database(client.app_settings.database_path).upsert_user(user_id, user_id, user["email"])
     return user
 

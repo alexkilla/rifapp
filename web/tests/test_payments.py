@@ -37,6 +37,7 @@ def settings(tmp_path):
         app_url="https://rifapp.test", session_secret=SECRET, keycloak_url="http://kc",
         keycloak_internal_url="http://kc", keycloak_realm="rifapp", client_id="rifapp-web",
         client_secret="x", database_path=str(tmp_path / "test.db"), media_dir=str(tmp_path / "media"),
+        admin_emails=("ana@example.com",),
         mp_access_token="TEST", mp_webhook_secret="whsec",
     )
 
@@ -240,3 +241,16 @@ def test_valid_webhook_signature():
     assert valid_webhook_signature("whsec", headers["x-signature"], "req-1", "123")
     assert not valid_webhook_signature("other", headers["x-signature"], "req-1", "123")
     assert not valid_webhook_signature("whsec", None, "req-1", "123")
+
+
+def test_card_payments_only_on_admin_raffles(client, db, mp):
+    db.upsert_user("other", "Pepe", "pepe@example.com")
+    slug = db.create_raffle("other", "Rifa de Pepe", "", "", 5000, 10, spei_clabe=VALID_CLABE,
+                            spei_holder="Pepe", organizer_whatsapp="525512345678")
+    signed_in(client, "buyer", "Luis")
+    assert "en OXXO" not in client.get(f"/r/{slug}/buy?n=2").text
+    code = client.post(f"/r/{slug}/buy", data={"n": "2"}).headers["location"].rsplit("/", 1)[1]
+    page = client.get(f"/o/{code}").text
+    assert "Mercado Pago" not in page and "Transferencia SPEI" in page
+    assert client.post(f"/o/{code}/mercadopago").headers["location"] == f"/o/{code}"
+    assert mp.checkouts == []

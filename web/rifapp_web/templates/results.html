@@ -1,13 +1,49 @@
 {% extends "base.html" %}
+{% block title %}Resultado · {{ raffle.title }}{% endblock %}
+{% block meta %}
+  <meta name="description" content="{{ og_description }}">
+  <meta property="og:site_name" content="Rifapp">
+  <meta property="og:locale" content="es_MX">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ ('Resultado: ' if raffle.winning_ticket is not none else '') ~ raffle.title }}">
+  <meta property="og:description" content="{{ og_description }}">
+  <meta property="og:url" content="{{ results_url }}">
+  <meta property="og:image" content="{{ og_image }}">
+  {% if og_image.startswith('https://') %}<meta property="og:image:secure_url" content="{{ og_image }}">{% endif %}
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+{% endblock %}
+{% block head %}
+<style>
+  .hero { padding: 0; overflow: hidden; }
+  .hero img { display: block; width: 100%; max-height: 40vh; object-fit: cover; background: var(--sold); }
+  .hero .body { padding: 1rem; }
+  .ball { display: grid; place-items: center; width: 6.5rem; height: 6.5rem; margin: .5rem auto; border-radius: 50%;
+          background: var(--gold); color: #1b1b1b; font-size: 2.6rem; font-weight: 800; }
+  .center { text-align: center; }
+  .won { border: 2px solid var(--gold); background: #fff6d6; }
+</style>
+{% endblock %}
 {% block content %}
-  <h1>{{ raffle.title }}</h1>
+  <article class="card hero">
+    <img src="{{ '/media/' ~ raffle.image if raffle.image else '/static/default-raffle.jpg' }}" alt="{{ raffle.title }}">
+    <div class="body">
+      <h1>{{ raffle.title }}</h1>
+      {% if raffle.prize %}<p style="margin-bottom:0"><strong>Premio:</strong> {{ raffle.prize }}</p>{% endif %}
+    </div>
+  </article>
   {% if raffle.winning_ticket is none %}
-    <p>Esta rifa todavía no se ha sorteado.</p>
+    <p class="notice">Esta rifa todavía no se ha sorteado.{% if raffle.draw_at %} El sorteo es el <strong>{{ raffle.draw_at | local_time }}</strong>.{% endif %}</p>
   {% else %}
-    <div class="card">
-      <p>Boleto ganador: <strong>{{ raffle.winning_ticket }}</strong></p>
-      <p>Ganador: {{ winner | public_name }}</p>
+    {% if i_won %}<p class="card won center"><strong>¡Ganaste! 🎉</strong><br>El organizador se pondrá en contacto contigo para entregarte el premio.</p>{% endif %}
+    <div class="card center">
+      <p style="margin:0">Boleto ganador</p>
+      <div class="ball">{{ raffle.winning_ticket }}</div>
+      <p>Ganador: <strong>{{ winner | public_name }}</strong></p>
+      {% if raffle.drawn_at %}<p class="muted" style="margin-bottom:0">Sorteado el {{ raffle.drawn_at | local_time }}{% if raffle.draw_entries %}, entre {{ raffle.draw_entries }} {{ 'boleto pagado' if raffle.draw_entries == 1 else 'boletos pagados' }}{% endif %}.</p>{% endif %}
     </div>
   {% endif %}
-  <p><a href="/r/{{ raffle.slug }}">Volver a la rifa</a></p>
+  <p><a class="btn block" href="{{ whatsapp_url }}">{{ 'Compartir resultado' if raffle.winning_ticket is not none else 'Compartir' }} por WhatsApp</a></p>
+  <p><a class="btn secondary block" href="/r/{{ raffle.slug }}">Volver a la rifa</a></p>
 {% endblock %}

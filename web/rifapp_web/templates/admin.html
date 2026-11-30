@@ -56,6 +56,14 @@
     <p class="muted">Todavía nadie ha apartado boletos.</p>
   {% endfor %}
 
+  {% if raffle.winning_ticket is none %}
+  <form class="card" method="post" action="/r/{{ raffle.slug }}/admin/draw-date">
+    <label for="draw_at" style="margin-top:0">Fecha y hora del sorteo</label>
+    <input id="draw_at" name="draw_at" type="datetime-local" required value="{{ raffle.draw_at | local_input }}">
+    <p class="hint">Hora del centro de México.{% if not raffle.draw_at %} Esta rifa todavía no tiene fecha: ponla para que los compradores la vean.{% endif %}</p>
+    <button class="btn secondary block" type="submit">Guardar fecha</button>
+  </form>
+  {% endif %}
   <details {% if error or not raffle.spei_clabe %}open{% endif %}>
     <summary>Datos para recibir pagos</summary>
     <form method="post" action="/r/{{ raffle.slug }}/admin/payment-info">

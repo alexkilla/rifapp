@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Organizar rifas · Rifapp{% endblock %}
+{% block content %}
+  <h1>Organizar rifas</h1>
+  {% set status = organizer.organizer_status if organizer else none %}
+  {% if status == 'requested' %}
+    <p class="notice">Recibimos tu solicitud. Cuando la aprobemos, aquí mismo vas a poder crear tu rifa.</p>
+  {% elif status == 'removed' %}
+    <p>Tu cuenta no puede crear rifas por ahora. Si crees que es un error, escríbenos.</p>
+  {% else %}
+    <p>Por ahora revisamos a cada organizador antes de que pueda crear rifas, para cuidar a quien compra boletos.</p>
+    <p>Pide acceso y te avisamos aquí cuando esté listo. Comprar boletos no necesita aprobación.</p>
+    <form method="post" action="/organizer/request">
+      <button class="btn block" type="submit">Pedir acceso para organizar</button>
+    </form>
+  {% endif %}
+  <p><a href="/">Volver al inicio</a></p>
+{% endblock %}

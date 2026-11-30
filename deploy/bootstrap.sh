@@ -44,8 +44,8 @@ setenv() { if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else echo
 getenv() { grep "^$1=" .env | cut -d= -f2- || true; }
 
 if [ -n "$STAGING" ] && [ -f /opt/rifapp/.env ]; then
-  # Same Google OAuth client as production (it needs the staging redirect URI added).
-  for key in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
+  # Same Google OAuth client (it needs the staging redirect URI added) and admins as production.
+  for key in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET ADMIN_EMAILS; do
     if [ -z "$(getenv $key)" ]; then
       setenv "$key" "$(grep "^$key=" /opt/rifapp/.env | cut -d= -f2- || true)"
     fi
