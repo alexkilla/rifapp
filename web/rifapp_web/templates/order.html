@@ -96,6 +96,14 @@
     </form>
   {% endif %}
 
+  {% if fake_payments and order.status in ('pending', 'expired', 'cancelled') %}
+    <form method="post" action="/o/{{ order.code }}/simulate-payment" class="card" style="margin-top:1rem;border-style:dashed">
+      <button class="btn secondary block" type="submit">Simular pago aprobado (prueba)</button>
+      <p class="hint">Solo en staging: hace como si Mercado Pago hubiera confirmado el pago{% if order.status != 'pending' %},
+        aunque el apartado ya venció (como un OXXO pagado tarde){% endif %}.</p>
+    </form>
+  {% endif %}
+
   <script>
     document.querySelectorAll("[data-copy]").forEach(function (b) {
       b.addEventListener("click", function () {

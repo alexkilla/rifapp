@@ -20,6 +20,7 @@ from .auth import build_router, current_user, login_redirect
 from .config import Settings, load_settings
 from .db import MAX_TICKETS, Database, numbers_of, utcnow
 from .media import DEFAULT_PICTURE, InvalidImage, is_saved_picture, preview_name, save_raffle_picture
+from .staging import build_staging_router, check_staging_settings
 from .payments import (MercadoPago, PaymentError, clean_clabe, clean_whatsapp, payment_covers,
                        valid_webhook_signature)
 
@@ -33,6 +34,7 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
     """mercadopago: a client to use instead of the real one (tests). By default one is made when
     MP_ACCESS_TOKEN is set, and Mercado Pago isn't offered when it isn't."""
     settings = settings or load_settings()
+    check_staging_settings(settings)
     db = Database(settings.database_path)
     if mercadopago is None and settings.mp_access_token:
         mercadopago = MercadoPago(settings.mp_access_token)
@@ -54,7 +56,8 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
 
     def render(request: Request, name: str, status_code: int = 200, **context):
         return TEMPLATES.TemplateResponse(
-            request, name, {"user": current_user(request), "app_url": settings.app_url, **context},
+            request, name, {"user": current_user(request), "app_url": settings.app_url,
+                            "staging_banner": settings.staging_banner, **context},
             status_code=status_code)
 
     def raffle_or_404(slug: str):
@@ -162,7 +165,7 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         free = [x for x in numbers if x not in taken]
         return render(request, "buy.html", raffle=raffle, numbers=free,
                       total_cents=len(free) * raffle["ticket_price_cents"], error=error,
-                      hold_hours=settings.reservation_hours, status_code=status_code)
+                      hold_text=settings.hold_text, status_code=status_code)
 
     @app.get("/r/{slug}/buy", response_class=HTMLResponse)
     def buy_page(request: Request, slug: str, n: list[int] = Query(default=[])):
@@ -187,7 +190,7 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         if not numbers or len(numbers) != len(set(n)):
             raise HTTPException(status_code=400, detail="No such ticket number")
         code, taken = db.reserve(raffle["id"], numbers, user["id"], len(numbers) * raffle["ticket_price_cents"],
-                                 timedelta(hours=settings.reservation_hours))
+                                 settings.hold)
         if taken:
             listed = ", ".join(str(x) for x in taken)
             message = (f"Alguien acaba de apartar el {listed}. " if len(taken) == 1
@@ -244,7 +247,7 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         return render(
             request, "order.html", order=order, raffle=raffle, numbers=numbers_of(order), error=error,
             is_buyer=user["id"] == order["user_id"], is_owner=user["id"] == raffle["owner_id"],
-            mercadopago_enabled=mercadopago is not None,
+            mercadopago_enabled=mercadopago is not None, fake_payments=settings.fake_payments,
             receipt_url=(f"https://wa.me/{raffle['organizer_whatsapp']}?text={quote(receipt_text)}"
                          if raffle["organizer_whatsapp"] else None),
             status_code=status_code,
@@ -381,6 +384,9 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         if raffle["winning_ticket"] is not None:
             winner = db.winner_of(raffle["id"], raffle["winning_ticket"])
         return render(request, "results.html", raffle=raffle, winner=winner)
+
+    if settings.dev_login or settings.fake_payments:
+        app.include_router(build_staging_router(settings, db))
 
     @app.get("/healthz")
     def healthz():

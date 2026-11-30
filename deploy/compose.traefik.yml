@@ -2,6 +2,7 @@
 # bootstrap.sh detects TRAEFIK_NETWORK, TRAEFIK_ENTRYPOINT and TRAEFIK_CERTRESOLVER and writes them to .env;
 # the cert resolver labels go in compose.certresolver.yml, which it generates.
 # Internal hostnames use rifapp-* aliases so they can't clash with other containers on the Traefik network.
+# ROUTER_PREFIX (default rifapp) names the Traefik routers, so staging (rifapp-staging) can run next to production.
 
 services:
   postgres:
@@ -14,12 +15,12 @@ services:
       KEYCLOAK_INTERNAL_URL: http://rifapp-keycloak:8080
     networks: [default, traefik]
     labels:
-      traefik.enable: "true"
-      traefik.docker.network: ${TRAEFIK_NETWORK}
-      traefik.http.routers.rifapp.rule: Host(`${APP_DOMAIN}`)
-      traefik.http.routers.rifapp.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
-      traefik.http.routers.rifapp.tls: "true"
-      traefik.http.services.rifapp.loadbalancer.server.port: "8000"
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK}"
+      - "traefik.http.routers.${ROUTER_PREFIX:-rifapp}.rule=Host(`${APP_DOMAIN}`)"
+      - "traefik.http.routers.${ROUTER_PREFIX:-rifapp}.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.${ROUTER_PREFIX:-rifapp}.tls=true"
+      - "traefik.http.services.${ROUTER_PREFIX:-rifapp}.loadbalancer.server.port=8000"
 
   keycloak:
     environment:
@@ -29,12 +30,12 @@ services:
         aliases: [rifapp-keycloak]
       traefik: {}
     labels:
-      traefik.enable: "true"
-      traefik.docker.network: ${TRAEFIK_NETWORK}
-      traefik.http.routers.rifapp-auth.rule: Host(`${AUTH_DOMAIN}`)
-      traefik.http.routers.rifapp-auth.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
-      traefik.http.routers.rifapp-auth.tls: "true"
-      traefik.http.services.rifapp-auth.loadbalancer.server.port: "8080"
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK}"
+      - "traefik.http.routers.${ROUTER_PREFIX:-rifapp}-auth.rule=Host(`${AUTH_DOMAIN}`)"
+      - "traefik.http.routers.${ROUTER_PREFIX:-rifapp}-auth.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.${ROUTER_PREFIX:-rifapp}-auth.tls=true"
+      - "traefik.http.services.${ROUTER_PREFIX:-rifapp}-auth.loadbalancer.server.port=8080"
 
 networks:
   traefik:

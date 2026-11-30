@@ -34,6 +34,7 @@
   {% block head %}{% endblock %}
 </head>
 <body>
+  {% if staging_banner %}<div style="background:#ffe066;color:#3d2e00;margin:-.75rem -1rem .75rem;padding:.45rem 1rem;font-size:.85rem;font-weight:600;text-align:center">{{ staging_banner }}</div>{% endif %}
   <header>
     <a href="/"><strong>Rifapp</strong></a>
     <nav>

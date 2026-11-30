@@ -68,6 +68,11 @@ services:
       MP_ACCESS_TOKEN: ${MP_ACCESS_TOKEN:-}
       MP_WEBHOOK_SECRET: ${MP_WEBHOOK_SECRET:-}
       RESERVATION_HOURS: ${RESERVATION_HOURS:-48}
+      # Testing switches for local development and staging (see deploy/README.md, Staging). Off by default.
+      RESERVATION_MINUTES: ${RESERVATION_MINUTES:-}
+      DEV_LOGIN: ${DEV_LOGIN:-}
+      FAKE_PAYMENTS: ${FAKE_PAYMENTS:-}
+      STAGING_BANNER: ${STAGING_BANNER:-}
     volumes:
       - web-data:/data
     ports:

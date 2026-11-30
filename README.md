@@ -13,6 +13,10 @@ docker compose up --build
 # App: http://localhost:8000   Keycloak: http://localhost:8080 (admin/admin)
 ```
 
+For testing several buyers locally without Google, add `DEV_LOGIN=1`, `FAKE_PAYMENTS=1` and
+`RESERVATION_MINUTES=5` to `.env`: then `/dev/login?as=<name>` signs in a test user and orders get a
+"Simular pago aprobado" button. The same switches run on staging, see [deploy/README.md](deploy/README.md#staging-test-copy).
+
 How login works, and how to configure it: [docs/auth.md](docs/auth.md).
 How buyers pay (Mercado Pago, OXXO, SPEI), and how to set it up: [docs/payments.md](docs/payments.md).
 

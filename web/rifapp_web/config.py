@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import timedelta
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,11 @@ class Settings:
     mp_access_token: str = ""
     mp_webhook_secret: str = ""  # Your integrations > Webhooks; empty skips the signature check
     reservation_hours: int = 48  # how long picked numbers are held while the buyer pays
+    # Testing switches, for staging and local development only (see staging.py). All off by default.
+    reservation_minutes: int = 0  # when set, holds last this many minutes instead of reservation_hours
+    dev_login: bool = False       # /dev/login?as=<name> signs anyone in as a test user
+    fake_payments: bool = False   # a "Simular pago aprobado" button on order pages
+    staging_banner: str = ""      # text of a bar shown on every page
 
     @property
     def issuer(self) -> str:
@@ -31,6 +37,21 @@ class Settings:
         # Fetched server-side, so it may use an internal hostname (e.g. http://keycloak:8080
         # inside docker compose). Keycloak still reports the public issuer.
         return f"{self.keycloak_internal_url}/realms/{self.keycloak_realm}/.well-known/openid-configuration"
+
+    @property
+    def hold(self) -> timedelta:
+        if self.reservation_minutes > 0:
+            return timedelta(minutes=self.reservation_minutes)
+        return timedelta(hours=self.reservation_hours)
+
+    @property
+    def hold_text(self) -> str:
+        """How long a hold lasts, in Spanish, e.g. "48 horas" or "5 minutos"."""
+        if self.reservation_minutes > 0:
+            n = self.reservation_minutes
+            return f"{n} minuto" if n == 1 else f"{n} minutos"
+        n = self.reservation_hours
+        return f"{n} hora" if n == 1 else f"{n} horas"
 
     @property
     def secure_cookies(self) -> bool:
@@ -52,4 +73,12 @@ def load_settings() -> Settings:
         mp_access_token=os.environ.get("MP_ACCESS_TOKEN", ""),
         mp_webhook_secret=os.environ.get("MP_WEBHOOK_SECRET", ""),
         reservation_hours=int(os.environ.get("RESERVATION_HOURS", "48")),
+        reservation_minutes=int(os.environ.get("RESERVATION_MINUTES", "0") or 0),
+        dev_login=_flag("DEV_LOGIN"),
+        fake_payments=_flag("FAKE_PAYMENTS"),
+        staging_banner=os.environ.get("STAGING_BANNER", "").strip(),
     )
+
+
+def _flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
