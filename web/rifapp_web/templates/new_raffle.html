@@ -4,9 +4,14 @@
   <h1>Nueva rifa</h1>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   <form method="post" action="/raffles" enctype="multipart/form-data">
-    <label for="picture">Foto principal</label>
-    <input id="picture" name="picture" type="file" accept="image/*" required>
-    <p class="hint">Es la imagen que se ve en la rifa y en WhatsApp al compartir el enlace.</p>
+    <label for="picture">Foto principal <span class="muted">(opcional)</span></label>
+    {% if form.picture_saved %}
+      <input type="hidden" name="picture_saved" value="{{ form.picture_saved }}">
+      <img src="/media/{{ form.picture_saved }}" alt="Foto cargada" style="max-width:100%;max-height:180px;border-radius:.5rem;display:block;margin:.25rem 0">
+      <p class="hint">Foto ya cargada. Elige otra solo si quieres cambiarla.</p>
+    {% endif %}
+    <input id="picture" name="picture" type="file" accept="image/*">
+    <p class="hint">Es la imagen que se ve en la rifa y en WhatsApp al compartir el enlace. Si no subes una, usamos una imagen genérica de rifa.</p>
     <label for="title">Nombre de la rifa</label>
     <input id="title" name="title" required maxlength="120" value="{{ form.title or '' }}">
     <label for="description">Descripción</label>

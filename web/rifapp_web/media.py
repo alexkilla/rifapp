@@ -16,6 +16,10 @@ PAGE_MAX_SIZE = (1200, 1200)
 PREVIEW_SIZE = (1200, 630)
 
 
+# Shown, and used for the link preview, when a raffle has no picture. Already 1200x630.
+DEFAULT_PICTURE = "/static/default-raffle.jpg"
+
+
 class InvalidImage(ValueError):
     pass
 
@@ -53,3 +57,10 @@ def save_raffle_picture(data: bytes, media_dir: str | Path) -> str:
     preview = ImageOps.fit(image, PREVIEW_SIZE, Image.Resampling.LANCZOS)
     preview.save(folder / preview_name(name), "JPEG", quality=75, optimize=True, progressive=True)
     return name
+
+
+def is_saved_picture(name: str, media_dir: str | Path) -> bool:
+    """Whether name is a picture save_raffle_picture stored (as carried in a re-shown form)."""
+    if not name or "/" in name or "\\" in name or name.startswith(".") or not name.endswith(".jpg") or name.endswith("-og.jpg"):
+        return False
+    return (Path(media_dir) / name).is_file()

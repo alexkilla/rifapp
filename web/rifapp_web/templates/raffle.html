@@ -64,9 +64,7 @@
 {% endblock %}
 {% block content %}
   <article class="card hero">
-    {% if raffle.image %}
-      <img src="/media/{{ raffle.image }}" alt="{{ raffle.title }}" fetchpriority="high" decoding="async">
-    {% endif %}
+    <img src="{{ '/media/' ~ raffle.image if raffle.image else '/static/default-raffle.jpg' }}" alt="{{ raffle.title }}" fetchpriority="high" decoding="async">
     <div class="body">
       <h1>{{ raffle.title }}</h1>
       {% if raffle.prize %}<p><strong>Premio:</strong> {{ raffle.prize }}</p>{% endif %}

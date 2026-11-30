@@ -186,3 +186,40 @@ def test_public_name_hides_contact_details():
     assert public_name(row("+573001234567", phone="+573001234567")) == "+57 ••• ••• 4567"
     assert public_name(row("ana@gmail.com", email="ana@gmail.com")) == "a•••@gmail.com"
     assert public_name(None) == "—"
+
+
+def test_picture_is_optional_and_form_keeps_values_on_error(client, settings):
+    import io
+    from PIL import Image
+
+    from rifapp_web.db import Database
+    Database(settings.database_path).upsert_user(signed_in(client)["id"], "Ana")
+
+    # No picture: the raffle is created and shows the default image, also for WhatsApp.
+    slug = make_raffle(client)
+    page = client.get(f"/r/{slug}").text
+    assert 'src="/static/default-raffle.jpg"' in page
+    assert 'property="og:image" content="http://testserver/static/default-raffle.jpg"' in page
+    assert client.get("/static/default-raffle.jpg").status_code == 200
+
+    # A mistake keeps everything typed, and the uploaded picture, so nothing has to be entered again.
+    photo = io.BytesIO()
+    Image.new("RGB", (800, 600), "blue").save(photo, "JPEG")
+    bad = client.post("/raffles", data={"title": "Moto", "description": "Una moto nueva", "prize": "Moto",
+                                        "total_tickets": "abc", "ticket_price": "50"},
+                      files={"picture": ("moto.jpg", photo.getvalue(), "image/jpeg")})
+    assert bad.status_code == 400
+    assert "El número de boletos" in bad.text
+    assert 'value="Moto"' in bad.text and "Una moto nueva" in bad.text and 'value="50"' in bad.text
+    saved = bad.text.split('name="picture_saved" value="')[1].split('"')[0]
+
+    ok = client.post("/raffles", data={"title": "Moto", "total_tickets": "10", "ticket_price": "50",
+                                       "picture_saved": saved}, follow_redirects=False)
+    assert ok.status_code == 303
+    assert f'src="/media/{saved}"' in client.get(ok.headers["location"]).text
+
+    # A forged picture name is ignored.
+    forged = client.post("/raffles", data={"title": "X", "total_tickets": "5", "ticket_price": "5",
+                                           "picture_saved": "../rifapp.db"}, follow_redirects=False)
+    assert forged.status_code == 303
+    assert "default-raffle.jpg" in client.get(forged.headers["location"]).text
