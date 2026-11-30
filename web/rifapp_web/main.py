@@ -19,7 +19,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from .auth import build_router, current_user, login_redirect
 from .config import Settings, load_settings
 from .db import MAX_TICKETS, Database, numbers_of, utcnow
-from .media import InvalidImage, preview_name, save_raffle_picture
+from .media import DEFAULT_PICTURE, InvalidImage, is_saved_picture, preview_name, save_raffle_picture
 from .payments import (MercadoPago, PaymentError, clean_clabe, clean_whatsapp, payment_covers,
                        valid_webhook_signature)
 
@@ -50,6 +50,7 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
 
     Path(settings.media_dir).mkdir(parents=True, exist_ok=True)
     app.mount("/media", StaticFiles(directory=settings.media_dir), name="media")
+    app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
     def render(request: Request, name: str, status_code: int = 200, **context):
         return TEMPLATES.TemplateResponse(
@@ -75,10 +76,15 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         return render(request, "new_raffle.html", max_tickets=MAX_TICKETS, form={},
                       mercadopago_enabled=mercadopago is not None)
 
+    def form_error(request: Request, form: dict, message: str):
+        return render(request, "new_raffle.html", max_tickets=MAX_TICKETS, form=form, error=message,
+                      mercadopago_enabled=mercadopago is not None, status_code=400)
+
     @app.post("/raffles")
-    async def create_raffle(request: Request, title: str = Form(...), total_tickets: int = Form(...),
-                            ticket_price: str = Form(...), description: str = Form(""),
+    async def create_raffle(request: Request, title: str = Form(""), total_tickets: str = Form(""),
+                            ticket_price: str = Form(""), description: str = Form(""),
                             prize: str = Form(""), picture: UploadFile | None = File(None),
+                            picture_saved: str = Form(""),
                             spei_clabe: str = Form(""), spei_bank: str = Form(""), spei_holder: str = Form(""),
                             organizer_whatsapp: str = Form("")):
         user = current_user(request)
@@ -88,28 +94,33 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
                 "description": description, "prize": prize, "spei_clabe": spei_clabe, "spei_bank": spei_bank,
                 "spei_holder": spei_holder, "organizer_whatsapp": organizer_whatsapp}
 
-        def form_error(message: str):
-            return render(request, "new_raffle.html", max_tickets=MAX_TICKETS, form=form, error=message,
-                          mercadopago_enabled=mercadopago is not None, status_code=400)
-
-        if not title.strip():
-            return form_error("Ponle un nombre a la rifa.")
-        if not 1 <= total_tickets <= MAX_TICKETS:
-            return form_error(f"El número de boletos debe ser entre 1 y {MAX_TICKETS}.")
-        price_cents = parse_mxn(ticket_price)
-        if price_cents is None:
-            return form_error("Escribe el precio del boleto en pesos, por ejemplo 50.")
-        payment_info, problem = clean_payment_info(spei_clabe, spei_bank, spei_holder, organizer_whatsapp)
-        if problem:
-            return form_error(problem)
-        image = None
+        # The picture is optional. Save it first, so a mistake elsewhere in the form doesn't make the
+        # organizer pick it again (browsers can't refill a file field): the re-shown form carries its name.
+        image = picture_saved if is_saved_picture(picture_saved, settings.media_dir) else None
         if picture is not None and picture.filename:
             try:
                 image = save_raffle_picture(await picture.read(), settings.media_dir)
             except InvalidImage as e:
-                return form_error(str(e))
+                form["picture_saved"] = image
+                return form_error(request, form, str(e))
+        form["picture_saved"] = image
+
+        if not title.strip():
+            return form_error(request, form, "Ponle un nombre a la rifa.")
+        try:
+            tickets = int(total_tickets.strip())
+        except ValueError:
+            tickets = 0
+        if not 1 <= tickets <= MAX_TICKETS:
+            return form_error(request, form, f"El número de boletos debe ser entre 1 y {MAX_TICKETS}.")
+        price_cents = parse_mxn(ticket_price)
+        if price_cents is None:
+            return form_error(request, form, "Escribe el precio del boleto en pesos, por ejemplo 50.")
+        payment_info, problem = clean_payment_info(spei_clabe, spei_bank, spei_holder, organizer_whatsapp)
+        if problem:
+            return form_error(request, form, problem)
         slug = db.create_raffle(user["id"], title.strip(), description.strip(), prize.strip(),
-                                price_cents, total_tickets, image, **payment_info)
+                                price_cents, tickets, image, **payment_info)
         return RedirectResponse(f"/r/{slug}", status_code=303)
 
     def ticket_grid(raffle, user, selected: set[int] = frozenset()):
@@ -139,7 +150,8 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
             my_orders=db.orders_of_user(raffle["id"], user["id"]) if user else [],
             is_owner=bool(user and user["id"] == raffle["owner_id"]),
             og_description=preview_description(raffle, available),
-            og_image=f"{settings.app_url}/media/{preview_name(raffle['image'])}" if raffle["image"] else None,
+            og_image=(f"{settings.app_url}/media/{preview_name(raffle['image'])}" if raffle["image"]
+                      else f"{settings.app_url}{DEFAULT_PICTURE}"),
         )
 
     def picked_numbers(raffle, numbers: list[int]) -> list[int]:
