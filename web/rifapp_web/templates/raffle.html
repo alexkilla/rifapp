@@ -129,9 +129,7 @@
       <a class="btn secondary block" href="/r/{{ raffle.slug }}/admin">Pagos y pedidos</a>
     {% endif %}
     {% if is_owner and raffle.winning_ticket is none %}
-      <form method="post" action="/r/{{ raffle.slug }}/draw">
-        <button class="btn secondary block" type="submit">Sortear ganador</button>
-      </form>
+      <a class="btn secondary block" href="/r/{{ raffle.slug }}/draw">Sortear ganador</a>
       <p class="hint" style="margin:0">Solo participan los boletos pagados ({{ raffle.paid }}).</p>
     {% endif %}
   </div>

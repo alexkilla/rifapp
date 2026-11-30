@@ -1,13 +1,15 @@
 {% extends "base.html" %}
+{% block title %}Resultado · {{ raffle.title }}{% endblock %}
 {% block content %}
-  <h1>{{ raffle.title }}</h1>
-  {% if raffle.winning_ticket is none %}
-    <p>Esta rifa todavía no se ha sorteado.</p>
-  {% else %}
-    <div class="card">
-      <p>Boleto ganador: <strong>{{ raffle.winning_ticket }}</strong></p>
-      <p>Ganador: {{ winner | public_name }}</p>
-    </div>
-  {% endif %}
-  <p><a href="/r/{{ raffle.slug }}">Volver a la rifa</a></p>
+<h1>{{ raffle.title }}</h1>
+{% if raffle.winning_ticket is none %}
+<p>Esta rifa todavía no se ha sorteado.</p>
+{% else %}
+<div class="card">
+<p>Boleto ganador: <strong>{{ raffle.winning_ticket }}</strong></p>
+<p>Ganador: {{ winner | public_name }}</p>
+{% if raffle.drawn_at %}<p class="muted" style="margin-bottom:0">Sorteado el {{ raffle.drawn_at | local_time }}{% if raffle.draw_entries %}, entre {{ raffle.draw_entries }} {{ 'boleto pagado' if raffle.draw_entries == 1 else 'boletos pagados' }}{% endif %}.</p>{% endif %}
+</div>
+{% endif %}
+<p><a href="/r/{{ raffle.slug }}">Volver a la rifa</a></p>
 {% endblock %}

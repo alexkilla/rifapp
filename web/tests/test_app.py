@@ -10,6 +10,8 @@ from rifapp_web.config import Settings
 from rifapp_web.main import create_app, mxn, parse_mxn, public_name
 
 SECRET = "test-secret"
+VALID_CLABE = "002010077777777771"
+PAYMENT_FIELDS = {"spei_clabe": VALID_CLABE, "spei_holder": "Ana María López", "organizer_whatsapp": "5512345678"}
 
 
 @pytest.fixture
@@ -36,7 +38,7 @@ def signed_in(client, user_id="u1", name="Ana María", email="ana@example.com"):
 
 def make_raffle(client, **fields):
     files = fields.pop("files", None)
-    data = {"title": "Rifa", "total_tickets": "10", "prize": "Moto", "ticket_price": "50", **fields}
+    data = {"title": "Rifa", "total_tickets": "10", "prize": "Moto", "ticket_price": "50", **PAYMENT_FIELDS, **fields}
     r = client.post("/raffles", data=data, files=files)
     assert r.status_code == 303
     return r.headers["location"].rsplit("/", 1)[1]
@@ -110,14 +112,19 @@ def test_create_pick_reserve_pay_draw_results(client, settings):
     assert client.post(f"/r/{slug}/draw").status_code == 403
 
     signed_in(client, "owner", "Ana María")
-    # Nothing paid yet: no winner can come out of held numbers.
-    client.post(f"/r/{slug}/draw")
+    # Nothing paid yet: no winner can come out of held numbers, and the organizer is told why.
+    confirm = client.get(f"/r/{slug}/draw")
+    assert "Hay 2 boletos apartados sin pagar" in confirm.text
+    assert 'action="/r/' not in confirm.text  # no draw button with nothing paid
+    nothing = client.post(f"/r/{slug}/draw")
+    assert nothing.status_code == 409 and "Todavía no hay boletos pagados" in nothing.text
     assert db.get_raffle(slug)["winning_ticket"] is None
     assert client.post(f"/o/{code}/paid").status_code == 303
     signed_in(client, "buyer", "Luis")
     assert client.get(f"/r/{slug}").text.count('class="t sold"') == 2
 
     signed_in(client, "owner", "Ana María")
+    assert "Sí, sortear entre 2 boletos" in client.get(f"/r/{slug}/draw").text
     assert client.post(f"/r/{slug}/draw").status_code == 303
     results = client.get(f"/r/{slug}/results")
     winning = db.get_raffle(slug)["winning_ticket"]
@@ -125,6 +132,8 @@ def test_create_pick_reserve_pay_draw_results(client, settings):
     assert f"Boleto ganador: <strong>{winning}</strong>" in results.text
     assert "Ana M." in results.text
     assert "ana@example.com" not in results.text
+    assert "entre 2 boletos pagados" in results.text
+    assert client.get(f"/r/{slug}/draw").headers["location"] == f"/r/{slug}/results"
     assert 'type="checkbox"' not in client.get(f"/r/{slug}").text
 
 
@@ -214,12 +223,24 @@ def test_picture_is_optional_and_form_keeps_values_on_error(client, settings):
     saved = bad.text.split('name="picture_saved" value="')[1].split('"')[0]
 
     ok = client.post("/raffles", data={"title": "Moto", "total_tickets": "10", "ticket_price": "50",
-                                       "picture_saved": saved}, follow_redirects=False)
+                                       "picture_saved": saved, **PAYMENT_FIELDS}, follow_redirects=False)
     assert ok.status_code == 303
     assert f'src="/media/{saved}"' in client.get(ok.headers["location"]).text
 
     # A forged picture name is ignored.
     forged = client.post("/raffles", data={"title": "X", "total_tickets": "5", "ticket_price": "5",
-                                           "picture_saved": "../rifapp.db"}, follow_redirects=False)
+                                           "picture_saved": "../rifapp.db", **PAYMENT_FIELDS}, follow_redirects=False)
     assert forged.status_code == 303
     assert "default-raffle.jpg" in client.get(forged.headers["location"]).text
+
+
+def test_a_raffle_needs_a_way_to_get_paid(client, settings):
+    from rifapp_web.db import Database
+    Database(settings.database_path).upsert_user(signed_in(client)["id"], "Ana")
+    base = {"title": "Rifa", "total_tickets": "10", "ticket_price": "50"}
+    # No Mercado Pago here, so SPEI is the only way to pay: the CLABE is required.
+    no_clabe = client.post("/raffles", data={**base, "organizer_whatsapp": "5512345678"})
+    assert no_clabe.status_code == 400 and "Pon tu CLABE" in no_clabe.text
+    no_whatsapp = client.post("/raffles", data={**base, "spei_clabe": VALID_CLABE, "spei_holder": "Ana"})
+    assert no_whatsapp.status_code == 400 and "Pon tu WhatsApp" in no_whatsapp.text
+    assert client.post("/raffles", data={**base, **PAYMENT_FIELDS}).status_code == 303

@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS raffles (
     spei_holder TEXT NOT NULL DEFAULT '',
     organizer_whatsapp TEXT NOT NULL DEFAULT '',  -- digits with country code, e.g. 5215512345678
     winning_ticket INTEGER,
-    drawn_at TEXT,
+    drawn_at TEXT,                  -- UTC ISO 8601
+    draw_entries INTEGER,           -- how many paid tickets took part in the draw
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS orders (
@@ -78,6 +79,7 @@ ADDED_COLUMNS = {
         "spei_bank": "TEXT NOT NULL DEFAULT ''",
         "spei_holder": "TEXT NOT NULL DEFAULT ''",
         "organizer_whatsapp": "TEXT NOT NULL DEFAULT ''",
+        "draw_entries": "INTEGER",
     },
     "tickets": {
         "order_id": "INTEGER REFERENCES orders(id)",
@@ -341,9 +343,9 @@ class Database:
                 return None
             winner = secrets.choice(numbers)
             conn.execute(
-                "UPDATE raffles SET winning_ticket = ?, drawn_at = CURRENT_TIMESTAMP "
+                "UPDATE raffles SET winning_ticket = ?, drawn_at = ?, draw_entries = ? "
                 "WHERE id = ? AND winning_ticket IS NULL",
-                (winner, raffle_id),
+                (winner, iso(utcnow()), len(numbers), raffle_id),
             )
             row = conn.execute("SELECT winning_ticket FROM raffles WHERE id = ?", (raffle_id,)).fetchone()
             return row["winning_ticket"]

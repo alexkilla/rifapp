@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -52,6 +52,10 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
     app.mount("/media", StaticFiles(directory=settings.media_dir), name="media")
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
+    def card_payments_for(owner_id: str) -> bool:
+        """Whether raffles of this organizer offer card and OXXO through Mercado Pago."""
+        return mercadopago is not None
+
     def render(request: Request, name: str, status_code: int = 200, **context):
         return TEMPLATES.TemplateResponse(
             request, name, {"user": current_user(request), "app_url": settings.app_url, **context},
@@ -74,11 +78,11 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         if not current_user(request):
             return login_redirect(request)
         return render(request, "new_raffle.html", max_tickets=MAX_TICKETS, form={},
-                      mercadopago_enabled=mercadopago is not None)
+                      mercadopago_enabled=card_payments_for(current_user(request)["id"]))
 
     def form_error(request: Request, form: dict, message: str):
         return render(request, "new_raffle.html", max_tickets=MAX_TICKETS, form=form, error=message,
-                      mercadopago_enabled=mercadopago is not None, status_code=400)
+                      mercadopago_enabled=card_payments_for(current_user(request)["id"]), status_code=400)
 
     @app.post("/raffles")
     async def create_raffle(request: Request, title: str = Form(""), total_tickets: str = Form(""),
@@ -116,7 +120,8 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         price_cents = parse_mxn(ticket_price)
         if price_cents is None:
             return form_error(request, form, "Escribe el precio del boleto en pesos, por ejemplo 50.")
-        payment_info, problem = clean_payment_info(spei_clabe, spei_bank, spei_holder, organizer_whatsapp)
+        payment_info, problem = clean_payment_info(spei_clabe, spei_bank, spei_holder, organizer_whatsapp,
+                                                   needs_clabe=not card_payments_for(user["id"]))
         if problem:
             return form_error(request, form, problem)
         slug = db.create_raffle(user["id"], title.strip(), description.strip(), prize.strip(),
@@ -244,7 +249,7 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         return render(
             request, "order.html", order=order, raffle=raffle, numbers=numbers_of(order), error=error,
             is_buyer=user["id"] == order["user_id"], is_owner=user["id"] == raffle["owner_id"],
-            mercadopago_enabled=mercadopago is not None,
+            mercadopago_enabled=card_payments_for(raffle["owner_id"]),
             receipt_url=(f"https://wa.me/{raffle['organizer_whatsapp']}?text={quote(receipt_text)}"
                          if raffle["organizer_whatsapp"] else None),
             status_code=status_code,
@@ -256,7 +261,7 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         if not user:
             return login_redirect(request, f"/o/{code}")
         order, raffle = order_for(request, code)
-        if mercadopago is None or order["status"] != "pending":
+        if not card_payments_for(raffle["owner_id"]) or order["status"] != "pending":
             return RedirectResponse(f"/o/{code}", status_code=303)
         expires_at = datetime.fromisoformat(order["expires_at"])
         # Leave time for Mercado Pago to report a late OXXO payment before the hold runs out.
@@ -339,7 +344,7 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
                      status_code: int = 200):
         orders = db.orders_of_raffle(raffle["id"])
         return render(request, "admin.html", raffle=raffle, orders=orders, error=error, saved=saved,
-                      form=form or raffle, mercadopago_enabled=mercadopago is not None,
+                      form=form or raffle, mercadopago_enabled=card_payments_for(raffle["owner_id"]),
                       paid_total=sum(o["amount_cents"] for o in orders if o["status"] == "paid"),
                       status_code=status_code)
 
@@ -357,21 +362,39 @@ def create_app(settings: Settings | None = None, mercadopago: MercadoPago | None
         raffle = owned_raffle(request, slug)
         form = {"spei_clabe": spei_clabe, "spei_bank": spei_bank, "spei_holder": spei_holder,
                 "organizer_whatsapp": organizer_whatsapp}
-        info, problem = clean_payment_info(**form)
+        info, problem = clean_payment_info(**form, needs_clabe=not card_payments_for(raffle["owner_id"]))
         if problem:
             return render_admin(request, raffle, error=problem, form=form, status_code=400)
         db.update_payment_info(raffle["id"], **info)
         return RedirectResponse(f"/r/{slug}/admin?saved=1", status_code=303)
+
+    def render_draw(request: Request, raffle, error: str | None = None, status_code: int = 200):
+        open_orders = [o for o in db.orders_of_raffle(raffle["id"]) if o["status"] == "pending"]
+        return render(request, "draw.html", raffle=raffle, error=error, open_orders=open_orders,
+                      open_tickets=sum(len(numbers_of(o)) for o in open_orders), status_code=status_code)
+
+    @app.get("/r/{slug}/draw", response_class=HTMLResponse)
+    def draw_page(request: Request, slug: str):
+        """Asks the organizer to confirm, showing what takes part and what is still on hold."""
+        if not current_user(request):
+            return login_redirect(request)
+        raffle = owned_raffle(request, slug)
+        if raffle["winning_ticket"] is not None:
+            return RedirectResponse(f"/r/{slug}/results", status_code=303)
+        return render_draw(request, raffle)
 
     @app.post("/r/{slug}/draw")
     def draw(request: Request, slug: str):
         raffle = raffle_or_404(slug)
         user = current_user(request)
         if not user:
-            return login_redirect(request, f"/r/{slug}")
+            return login_redirect(request, f"/r/{slug}/draw")
         if user["id"] != raffle["owner_id"]:
             raise HTTPException(status_code=403, detail="Only the organizer can draw the winner")
-        db.draw(raffle["id"])
+        if raffle["winning_ticket"] is None and db.draw(raffle["id"]) is None:
+            return render_draw(request, raffle, status_code=409,
+                               error="Todavía no hay boletos pagados, así que no se puede sortear. "
+                                     "Marca como pagados los pedidos que ya te pagaron.")
         return RedirectResponse(f"/r/{slug}/results", status_code=303)
 
     @app.get("/r/{slug}/results", response_class=HTMLResponse)
@@ -423,14 +446,21 @@ def preview_description(raffle, available: int) -> str:
 
 
 def clean_payment_info(spei_clabe: str, spei_bank: str, spei_holder: str,
-                       organizer_whatsapp: str) -> tuple[dict, str | None]:
-    """Validated organizer payment details, or an error message for the form."""
+                       organizer_whatsapp: str, needs_clabe: bool = True) -> tuple[dict, str | None]:
+    """Validated organizer payment details, or an error message for the form.
+
+    needs_clabe: the raffle has no other way to get paid (no card or OXXO), so SPEI is required.
+    """
     clabe = clean_clabe(spei_clabe)
     if clabe is None:
         return {}, "La CLABE debe tener 18 dígitos. Revisa que esté bien copiada."
+    if needs_clabe and not clabe:
+        return {}, "Pon tu CLABE para que te puedan pagar por transferencia SPEI."
     whatsapp = clean_whatsapp(organizer_whatsapp)
     if whatsapp is None:
         return {}, "Escribe el WhatsApp a 10 dígitos, por ejemplo 55 1234 5678."
+    if not whatsapp:
+        return {}, "Pon tu WhatsApp para que los compradores te manden su comprobante."
     if clabe and not spei_holder.strip():
         return {}, "Escribe el nombre del titular de la cuenta para la transferencia."
     return {"spei_clabe": clabe, "spei_bank": spei_bank.strip()[:60], "spei_holder": spei_holder.strip()[:120],
@@ -444,7 +474,10 @@ SPANISH_MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio"
 
 def local_time(value: str) -> str:
     """UTC ISO time -> "sábado 30 de noviembre, 8:15 p.m." in Mexico City time."""
-    moment = datetime.fromisoformat(value).astimezone(MEXICO_CITY)
+    moment = datetime.fromisoformat(value)
+    if moment.tzinfo is None:  # SQLite CURRENT_TIMESTAMP, which is UTC
+        moment = moment.replace(tzinfo=timezone.utc)
+    moment = moment.astimezone(MEXICO_CITY)
     hour = moment.hour % 12 or 12
     suffix = "a.m." if moment.hour < 12 else "p.m."
     return (f"{SPANISH_DAYS[moment.weekday()]} {moment.day} de {SPANISH_MONTHS[moment.month - 1]}, "
