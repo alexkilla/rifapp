@@ -1,7 +1,10 @@
 # Deploying Rifapp
 
-One small Linux server runs everything with Docker Compose: Caddy (HTTPS), the web app, Keycloak and
-Postgres. Caddy gets Let's Encrypt certificates on its own once DNS points at the server.
+One small Linux server runs everything with Docker Compose: the web app, Keycloak and Postgres, plus
+HTTPS in front. If the server already runs Traefik in Docker, bootstrap.sh puts the app behind it
+(`compose.traefik.yml`, detecting its network, entrypoint and cert resolver); otherwise it starts its
+own Caddy (`compose.caddy.yml`), which gets Let's Encrypt certificates once DNS points at the server.
+The choice is saved as `PROXY` in `.env`.
 
 | URL | Service |
 | --- | --- |
@@ -57,4 +60,6 @@ and starts the stack. Run it again to update. The Keycloak admin password is
   To change them later, use the admin console.
 - Data lives in Docker volumes `keycloak-db`, `web-data` (SQLite + uploaded raffle pictures in /data/media) and `caddy-data`.
   Back up `web-data` and `keycloak-db`.
-- Logs: `cd /opt/rifapp && docker compose -f docker-compose.yml -f deploy/compose.prod.yml logs -f web`
+- Logs and restarts: `rifapp-compose logs -f web`, `rifapp-compose ps`, `rifapp-compose restart` (installed by bootstrap.sh).
+- Behind Traefik configured from a file instead of command-line flags, set `TRAEFIK_NETWORK`,
+  `TRAEFIK_ENTRYPOINT` and `TRAEFIK_CERTRESOLVER` in `.env` yourself, then run bootstrap.sh again.

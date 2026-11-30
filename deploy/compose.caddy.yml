@@ -1,0 +1,24 @@
+# HTTPS with Caddy (Let's Encrypt), for a server where nothing else uses ports 80/443.
+
+services:
+  caddy:
+    image: caddy:2
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+      AUTH_DOMAIN: ${AUTH_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - web
+      - keycloak
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:

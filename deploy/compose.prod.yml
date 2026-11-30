@@ -1,6 +1,5 @@
-# Production overrides for a single server behind Caddy (automatic HTTPS from Let's Encrypt).
-#   cd ~/rifapp && docker compose -f docker-compose.yml -f deploy/compose.prod.yml up -d --build
-# Settings come from ~/rifapp/.env (see deploy/env.prod.example). Only Caddy is exposed (80/443).
+# Production overrides. Combine with compose.caddy.yml (own HTTPS) or compose.traefik.yml (behind an
+# existing Traefik); deploy/bootstrap.sh picks one. Settings come from /opt/rifapp/.env.
 
 services:
   postgres:
@@ -32,25 +31,3 @@ services:
       FORWARDED_ALLOW_IPS: "*"          # trust X-Forwarded-* from Caddy (only Caddy can reach this port)
     ports: !reset []
     restart: unless-stopped
-
-  caddy:
-    image: caddy:2
-    environment:
-      APP_DOMAIN: ${APP_DOMAIN}
-      AUTH_DOMAIN: ${AUTH_DOMAIN}
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
-    volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    depends_on:
-      - web
-      - keycloak
-    restart: unless-stopped
-
-volumes:
-  caddy-data:
-  caddy-config:
