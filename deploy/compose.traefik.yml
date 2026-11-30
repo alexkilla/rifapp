@@ -1,0 +1,42 @@
+# Run behind a Traefik that already owns ports 80/443 on this server (Docker provider).
+# bootstrap.sh detects TRAEFIK_NETWORK, TRAEFIK_ENTRYPOINT and TRAEFIK_CERTRESOLVER and writes them to .env;
+# the cert resolver labels go in compose.certresolver.yml, which it generates.
+# Internal hostnames use rifapp-* aliases so they can't clash with other containers on the Traefik network.
+
+services:
+  postgres:
+    networks:
+      default:
+        aliases: [rifapp-postgres]
+
+  web:
+    environment:
+      KEYCLOAK_INTERNAL_URL: http://rifapp-keycloak:8080
+    networks: [default, traefik]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK}
+      traefik.http.routers.rifapp.rule: Host(`${APP_DOMAIN}`)
+      traefik.http.routers.rifapp.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.rifapp.tls: "true"
+      traefik.http.services.rifapp.loadbalancer.server.port: "8000"
+
+  keycloak:
+    environment:
+      KC_DB_URL: jdbc:postgresql://rifapp-postgres:5432/keycloak
+    networks:
+      default:
+        aliases: [rifapp-keycloak]
+      traefik: {}
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK}
+      traefik.http.routers.rifapp-auth.rule: Host(`${AUTH_DOMAIN}`)
+      traefik.http.routers.rifapp-auth.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.rifapp-auth.tls: "true"
+      traefik.http.services.rifapp-auth.loadbalancer.server.port: "8080"
+
+networks:
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK:?set TRAEFIK_NETWORK in .env}

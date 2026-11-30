@@ -35,5 +35,47 @@ if grep -q '^GOOGLE_CLIENT_ID=$' .env; then
   exit 1
 fi
 
-docker compose -f docker-compose.yml -f deploy/compose.prod.yml up -d --build
-docker compose -f docker-compose.yml -f deploy/compose.prod.yml ps
+# Pick the HTTPS front: our own Caddy, or an existing Traefik that already owns port 443.
+setenv() { if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >> .env; fi; }
+getenv() { grep "^$1=" .env | cut -d= -f2- || true; }
+TRAEFIK=$(docker ps --format '{{.ID}} {{.Image}}' | awk '$2 ~ /traefik/ {print $1; exit}')
+if [ -z "$(getenv PROXY)" ]; then
+  if [ -n "$TRAEFIK" ]; then setenv PROXY traefik
+  elif ss -ltnH 'sport = :443' | grep -q .; then
+    echo "Something other than Docker Traefik already uses port 443. Set PROXY in $DIR/.env (caddy or traefik)."; exit 1
+  else setenv PROXY caddy; fi
+fi
+
+FILES="-f docker-compose.yml -f deploy/compose.prod.yml"
+if [ "$(getenv PROXY)" = traefik ]; then
+  if [ -z "$(getenv TRAEFIK_NETWORK)" ] && [ -n "$TRAEFIK" ]; then
+    NET=$(docker inspect "$TRAEFIK" --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' | awk '{print $1}')
+    ARGS=$(docker inspect "$TRAEFIK" --format '{{join .Args " "}} {{join .Config.Cmd " "}}')
+    EP=$(echo "$ARGS" | grep -oE 'entry[pP]oints\.[A-Za-z0-9_-]+\.address=:443' | head -1 | cut -d. -f2)
+    CR=$(echo "$ARGS" | grep -oE 'certificates[rR]esolvers\.[A-Za-z0-9_-]+\.' | head -1 | cut -d. -f2)
+    setenv TRAEFIK_NETWORK "$NET"; setenv TRAEFIK_ENTRYPOINT "${EP:-websecure}"; setenv TRAEFIK_CERTRESOLVER "$CR"
+  fi
+  CR=$(getenv TRAEFIK_CERTRESOLVER)
+  if [ -n "$CR" ]; then
+    cat > deploy/compose.certresolver.yml <<YML
+services:
+  web:
+    labels:
+      traefik.http.routers.rifapp.tls.certresolver: $CR
+  keycloak:
+    labels:
+      traefik.http.routers.rifapp-auth.tls.certresolver: $CR
+YML
+    FILES="$FILES -f deploy/compose.traefik.yml -f deploy/compose.certresolver.yml"
+  else
+    FILES="$FILES -f deploy/compose.traefik.yml"
+  fi
+  echo "Behind Traefik: network=$(getenv TRAEFIK_NETWORK) entrypoint=$(getenv TRAEFIK_ENTRYPOINT) certresolver=${CR:-none}"
+else
+  FILES="$FILES -f deploy/compose.caddy.yml"
+fi
+
+docker compose $FILES up -d --build
+docker compose $FILES ps
+echo "docker compose $FILES \"\$@\"" > /usr/local/bin/rifapp-compose.tmp && { echo '#!/bin/sh'; echo "cd $DIR"; cat /usr/local/bin/rifapp-compose.tmp; } > /usr/local/bin/rifapp-compose && rm /usr/local/bin/rifapp-compose.tmp && chmod +x /usr/local/bin/rifapp-compose
+echo "Manage it with: rifapp-compose ps | logs -f web | restart"
